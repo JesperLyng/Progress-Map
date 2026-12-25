@@ -1,0 +1,43 @@
+// A stand-in for GitHub, so tests and demos never touch real repos.
+import http from 'node:http';
+export function fakeGitHub(port = 0) {
+  const issue = (number, title, label, done) => ({ number, title, labels: label ? [{ name: label }] : [], state: done ? 'closed' : 'open', html_url: `https://github.com/you/demo/issues/${number}`, updatedAt: '2026-12-20T10:00:00Z' });
+  const repos = {
+    'you/greenhouse-monitor': [issue(1, 'Read the humidity sensor', null, true), issue(2, 'Alert on frost'), issue(3, 'Solder the second board', 'electronics'), issue(4, 'Test on a breadboard', 'electronics', true), issue(5, 'Print the case', 'build')],
+    'you/recipe-box': [issue(1, 'Search by ingredient', null, true), issue(2, 'Import from a link')],
+    'you/garden-shed': [issue(1, 'Lay the base', null, true), issue(2, 'Fit the roof <b>in dry weather</b>')],
+  };
+  repos['you/ProgressMapData'] = [];
+  const labels = {}, log = [], hidden = { public: false };
+  const node = (i) => ({ number: i.number, title: i.title, url: i.html_url, updatedAt: i.updatedAt, labels: { nodes: i.labels } });
+  const server = http.createServer(async (req, res) => {
+    let raw = ''; for await (const c of req) raw += c;
+    const b = raw ? JSON.parse(raw) : {}, send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+    if (req.headers.authorization !== 'Bearer github_pat_fake') return send(401, { message: 'Bad credentials' });
+    const url = new URL(req.url, 'http://x').pathname;
+    if (req.method !== 'GET' && url !== '/graphql') log.push([req.method, url, b]);
+    if (url === '/user') return send(200, { login: 'you' });
+    if (url === '/user/repos') return send(200, Object.keys(repos).map((full_name) => ({ full_name, archived: false, has_issues: true })));
+    if (url === '/graphql') {
+      const data = {};
+      for (let i = 0; b.variables[`o${i}`]; i++) {
+        const list = repos[`${b.variables[`o${i}`]}/${b.variables[`n${i}`]}`];
+        const pick = (state, label) => list.filter((x) => x.state === state && (!label || x.labels.some((l) => l.name === label)));
+        const conn = (l) => ({ totalCount: l.length, nodes: l.map(node) });
+        data[`r${i}`] = list ? { url: 'https://github.com/you/demo', pushedAt: '2026-12-21T10:00:00Z', hasIssuesEnabled: true, open: conn(pick('open')), closed: conn(pick('closed')),
+          ...Object.fromEntries(['code', 'electronics', 'build'].flatMap((k) => [[`${k}Open`, conn(pick('open', k))], [`${k}Closed`, conn(pick('closed', k))]])) } : null;
+      }
+      return send(200, { data });
+    }
+    const about = url.match(/^\/repos\/([^/]+\/[^/]+)$/)?.[1];
+    if (about) return repos[about] ? send(200, { private: !hidden.public, has_issues: true }) : send(404, { message: 'Not Found' });
+    const [, repo, what, number] = url.match(/^\/repos\/([^/]+\/[^/]+)\/(labels|issues)(?:\/(\d+))?$/) || [];
+    if (!repos[repo]) return send(404, { message: 'Not Found' });
+    if (what === 'labels') { const key = repo + b.name; if (labels[key]) return send(422, { message: 'Validation Failed' }); labels[key] = true; return send(201, {}); }
+    if (req.method === 'GET') return send(200, repos[repo].filter((i) => i.state === 'open'));
+    if (req.method === 'POST') { const made = issue(repos[repo].length + 1, b.title); made.body = b.body; made.labels = b.labels.map((name) => ({ name })); repos[repo].push(made); return send(201, made); }
+    const found = repos[repo].find((i) => i.number === Number(number)); Object.assign(found, b, b.labels && { labels: b.labels.map((name) => ({ name })) }); send(200, found);
+  });
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, log, repos, hidden, close: () => server.close() })));
+}
+if (process.argv[1] === import.meta.filename) console.log('Fake GitHub:', (await fakeGitHub(4790)).url);

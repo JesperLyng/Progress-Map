@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Project map</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#2447b5}a:hover{color:#16307f}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ffc933;outline-offset:2px}
+.world{transition:transform .35s ease}
+.world.held{transition:none}
+@media (prefers-reduced-motion:reduce){.world{transition:none}}
+</style>
+</helmet>
+<div style="min-height: 100vh; display: flex; flex-direction: column; font-family: Barlow, sans-serif; font-size: 16px; line-height: 1.4; color: #17211e; background: #f3f6f4">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 14px 24px; background: #ffffff">
+<h1 style="margin: 0; font-family: 'Barlow Semi Condensed', sans-serif; font-size: 26px; font-weight: 700; line-height: 1.2">Projects</h1>
+<div role="group" aria-label="Show projects by status" style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{ filters }}" as="f" hint-placeholder-count="4">
+<button type="button" onClick="{{ f.pick }}" aria-pressed="{{ f.on }}" style="min-height: 44px; padding: 0 14px; border: 0; border-radius: 6px; font-weight: 500; background: {{ f.bg }}; color: {{ f.fg }}">{{ f.label }} {{ f.count }}</button>
+</sc-for>
+</div>
+<button type="button" onClick="{{ openAdd }}" style="margin-left: auto; min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px; font-weight: 600; background: #ffc933; color: #17211e">Add project</button>
+</header>
+<main style="flex: 1 0 auto; display: flex; flex-wrap: wrap; align-items: stretch">
+<section aria-label="Project map" ref="{{ mapRef }}" onPointerDown="{{ panStart }}" onPointerMove="{{ panMove }}" onPointerUp="{{ panEnd }}" onPointerCancel="{{ panEnd }}" style="flex: 999 1 560px; min-width: 0; min-height: 640px; position: relative; overflow: hidden; touch-action: none; cursor: grab; background-color: #1d4a42; background-image: linear-gradient(#2a5a51 1px, transparent 1px), linear-gradient(90deg, #2a5a51 1px, transparent 1px); background-size: 40px 40px">
+<div class="{{ worldClass }}" style="position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; transform: {{ transform }}">
+<svg aria-hidden="true" width="1" height="1" style="position: absolute; left: 0; top: 0; overflow: visible; fill: none; stroke-linecap: round">
+<path d="{{ edgesDim }}" stroke="#50786f" stroke-width="2"></path>
+<path d="{{ edges }}" stroke="#b9d3cb" stroke-width="3"></path>
+<path d="{{ edgesHot }}" stroke="#ffc933" stroke-width="4"></path>
+</svg>
+<div style="position: absolute; left: -58px; top: -58px; width: 116px; height: 116px; box-sizing: border-box; border-radius: 50%; display: flex; align-items: center; justify-content: center; text-align: center; background: #ffc933; font-family: 'Barlow Semi Condensed', sans-serif; font-size: 22px; font-weight: 700; line-height: 1.1">My<br>projects</div>
+<sc-for list="{{ areas }}" as="a" hint-placeholder-count="4">
+<div style="position: absolute; left: {{ a.left }}px; top: {{ a.top }}px; width: 128px; height: 52px; box-sizing: border-box; padding: 4px 8px; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 6px; background: #10312b; color: #ffffff; font-size: 16px; font-weight: 600; line-height: 1.15">{{ a.name }}</div>
+</sc-for>
+<sc-for list="{{ nodes }}" as="p" hint-placeholder-count="9">
+<button type="button" onClick="{{ p.pick }}" aria-pressed="{{ p.on }}" aria-label="{{ p.aria }}" style="position: absolute; left: {{ p.left }}px; top: {{ p.top }}px; width: 232px; height: 72px; box-sizing: border-box; padding: 0 6px 0 8px; display: flex; align-items: center; gap: 8px; text-align: left; border: {{ p.border }}; border-radius: 36px 10px 10px 36px; background: {{ p.bg }}; opacity: {{ p.opacity }}">
+<span style="flex: none; width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: {{ p.ring }}"><span style="width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: #ffffff; font-size: 14px; font-weight: 600">{{ p.pct }}</span></span>
+<span style="min-width: 0; display: flex; flex-direction: column">
+<span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 1.25; font-weight: 600">{{ p.name }}</span>
+<span style="overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 14px; line-height: 1.2; font-weight: {{ p.subWeight }}; color: {{ p.subColor }}">{{ p.sub }}</span>
+</span>
+</button>
+</sc-for>
+<sc-for list="{{ twigs }}" as="t" hint-placeholder-count="3">
+<div style="position: absolute; left: {{ t.left }}px; top: {{ t.top }}px; width: 150px; height: 48px; box-sizing: border-box; padding: 6px 10px 8px; border-radius: 6px; background: #ffffff; display: flex; flex-direction: column; justify-content: space-between">
+<span style="display: flex; justify-content: space-between; font-size: 15px; font-weight: 600; line-height: 1.2"><span>{{ t.label }}</span><span>{{ t.pct }}%</span></span>
+<span style="height: 8px; border-radius: 4px; background: {{ t.bar }}"></span>
+</div>
+</sc-for>
+</div>
+<div style="position: absolute; left: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 14px; border-radius: 6px; background: #10312b; color: #ffffff; font-size: 14px">
+<span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ffffff; box-sizing: border-box; background: #2447b5"></span>Code</span>
+<span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ffffff; box-sizing: border-box; background: #ee8a2e"></span>Electronics</span>
+<span style="display: flex; align-items: center; gap: 6px"><span style="width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ffffff; box-sizing: border-box; background: #a8437f"></span>Build</span>
+</div>
+<div style="position: absolute; right: 16px; top: 16px; display: flex; gap: 4px">
+<button type="button" aria-label="Zoom out" onClick="{{ zoomOut }}" style="width: 44px; height: 44px; border: 0; border-radius: 6px; background: #10312b; color: #ffffff; font-size: 22px">−</button>
+<button type="button" aria-label="Zoom in" onClick="{{ zoomIn }}" style="width: 44px; height: 44px; border: 0; border-radius: 6px; background: #10312b; color: #ffffff; font-size: 22px">+</button>
+<button type="button" onClick="{{ recenter }}" style="height: 44px; padding: 0 14px; border: 0; border-radius: 6px; background: #10312b; color: #ffffff; font-weight: 500">Recenter</button>
+</div>
+</section>
+<aside aria-label="Details" style="flex: 1 1 340px; min-width: 0; box-sizing: border-box; padding: 24px">
+<sc-if value="{{ showAdd }}" hint-placeholder-val="{{ false }}">
+<form onSubmit="{{ create }}" style="display: flex; flex-direction: column; gap: 18px">
+<h2 style="margin: 0; font-family: 'Barlow Semi Condensed', sans-serif; font-size: 28px; line-height: 1.15">New project</h2>
+<label style="display: flex; flex-direction: column; gap: 4px; font-weight: 500">Name<input required value="{{ form.name }}" onChange="{{ setName }}" style="height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #7d8c86; border-radius: 6px; background: #ffffff"></label>
+<label style="display: flex; flex-direction: column; gap: 4px; font-weight: 500">Branch<select value="{{ form.area }}" onChange="{{ setArea }}" style="height: 44px; padding: 0 8px; border: 1px solid #7d8c86; border-radius: 6px; background: #ffffff">
+<sc-for list="{{ areas }}" as="a" hint-placeholder-count="4"><option value="{{ a.name }}">{{ a.name }}</option></sc-for>
+</select></label>
+<fieldset style="margin: 0; padding: 0; border: 0">
+<legend style="padding: 0; font-weight: 500">What does it involve?</legend>
+<sc-for list="{{ kindChoices }}" as="k" hint-placeholder-count="3">
+<label style="display: flex; align-items: center; gap: 10px; min-height: 44px"><input type="checkbox" checked="{{ k.on }}" onChange="{{ k.toggle }}" style="width: 20px; height: 20px; margin: 0; accent-color: {{ k.color }}">{{ k.label }}</label>
+</sc-for>
+</fieldset>
+<label style="display: flex; flex-direction: column; gap: 4px; font-weight: 500">GitHub repo<span style="font-weight: 400; color: #4c5a55">Leave empty to create a private one.</span><input placeholder="owner/name" value="{{ form.repo }}" onChange="{{ setRepo }}" style="height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #7d8c86; border-radius: 6px; background: #ffffff"></label>
+<div style="display: flex; gap: 8px">
+<button type="submit" style="min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px; font-weight: 600; background: #1d4a42; color: #ffffff">Add to map</button>
+<button type="button" onClick="{{ closeAdd }}" style="min-height: 44px; padding: 0 14px; border: 0; border-radius: 6px; font-weight: 500; background: transparent">Cancel</button>
+</div>
+</form>
+</sc-if>
+<sc-if value="{{ showDetail }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 20px">
+<div>
+<h2 style="margin: 0; font-family: 'Barlow Semi Condensed', sans-serif; font-size: 28px; line-height: 1.15">{{ sel.name }}</h2>
+<div style="color: #4c5a55; overflow-wrap: anywhere"><span style="font-weight: 500; color: #17211e">{{ sel.repo }}</span><br>{{ sel.touched }}</div>
+</div>
+<div role="group" aria-label="Status" style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{ statuses }}" as="s" hint-placeholder-count="3">
+<button type="button" onClick="{{ s.pick }}" aria-pressed="{{ s.on }}" style="min-height: 44px; padding: 0 14px; border: 0; border-radius: 6px; font-weight: 500; background: {{ s.bg }}; color: {{ s.fg }}">{{ s.label }}</button>
+</sc-for>
+</div>
+<label style="display: flex; flex-direction: column; gap: 4px; font-weight: 600">{{ sel.nextLabel }}<select value="{{ sel.next }}" onChange="{{ setNext }}" style="width: 100%; min-width: 0; height: 44px; padding: 0 8px; border: 1px solid #7d8c86; border-radius: 6px; background: #ffffff; font-weight: 400">
+<sc-for list="{{ openIssues }}" as="o" hint-placeholder-count="3"><option value="{{ o.n }}">{{ o.text }}</option></sc-for>
+</select></label>
+<sc-for list="{{ strands }}" as="s" hint-placeholder-count="3">
+<section style="display: flex; flex-direction: column; gap: 6px">
+<h3 style="margin: 0; display: flex; justify-content: space-between; font-size: 17px; font-weight: 600"><span>{{ s.label }}</span><span style="font-size: 15px; font-weight: 400">{{ s.count }}</span></h3>
+<div style="height: 8px; border-radius: 4px; background: {{ s.bar }}"></div>
+<div>
+<sc-for list="{{ s.issues }}" as="t" hint-placeholder-count="3">
+<label style="display: flex; align-items: center; gap: 10px; min-height: 44px"><input type="checkbox" checked="{{ t.done }}" onChange="{{ t.toggle }}" style="flex: none; width: 20px; height: 20px; margin: 0; accent-color: {{ s.color }}"><span>{{ t.text }} <span style="color: #4c5a55">#{{ t.n }}</span></span></label>
+</sc-for>
+<sc-if value="{{ s.hasMore }}" hint-placeholder-val="{{ false }}"><div style="color: #4c5a55">{{ s.more }} more open</div></sc-if>
+</div>
+</section>
+</sc-for>
+<form onSubmit="{{ addIssue }}" style="display: flex; flex-wrap: wrap; gap: 6px">
+<input aria-label="New issue" placeholder="New issue" value="{{ draft }}" onChange="{{ setDraft }}" style="flex: 1 1 100%; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #7d8c86; border-radius: 6px; background: #ffffff">
+<select aria-label="Label for the new issue" value="{{ draftKind }}" onChange="{{ setDraftKind }}" style="flex: 1; min-width: 0; height: 44px; padding: 0 8px; border: 1px solid #7d8c86; border-radius: 6px; background: #ffffff">
+<sc-for list="{{ kindChoices }}" as="k" hint-placeholder-count="3"><option value="{{ k.id }}">{{ k.label }}</option></sc-for>
+</select>
+<button type="submit" style="height: 44px; padding: 0 14px; border: 0; border-radius: 6px; font-weight: 500; background: #dce6e1">Add issue</button>
+</form>
+</div>
+</sc-if>
+<p style="margin: 28px 0 0; font-size: 14px; color: #4c5a55">Example projects. Nothing is connected to GitHub yet, so ticking an issue only closes it here until you reload.</p>
+</aside>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1130}}'>
+const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], elec: ['Electronics', '#ee8a2e', '#fbe0c8'], build: ['Build', '#a8437f', '#ecd2e1'] };
+const STATUS = [['moving', 'Moving'], ['waiting', 'Waiting'], ['resting', 'Resting']];
+const AREAS = [['Web and apps', -1], ['House', -1], ['Gadgets', 1], ['Workshop', 1]];
+// closed and more count the issues that aren't listed one by one
+const part = (kind, closed, more, items) => ({ kind, closed, more, issues: items.map(([n, x]) => ({ n, text: x.replace(/^\*/, ''), done: x[0] === '*' })) });
+const START = [
+  { id: 'p1', area: 'Web and apps', name: 'Recipe box', repo: 'you/recipe-box', status: 'moving', next: 23, touched: 'Last touched yesterday', strands: [part('code', 18, 4, [[23, 'Import from a link'], [24, 'Scale the portions']])] },
+  { id: 'p2', area: 'Web and apps', name: 'Invoice tool', repo: 'you/invoice-tool', status: 'resting', next: 15, touched: 'Last touched 7 weeks ago', strands: [part('code', 5, 9, [[15, 'Decide on PDF layout'], [16, 'Number invoices']])] },
+  { id: 'p3', area: 'Web and apps', name: 'Photo sorter', repo: 'you/photo-sorter', status: 'moving', next: 19, touched: 'Last touched 4 days ago', strands: [part('code', 9, 9, [[19, 'Find duplicates'], [20, 'Read camera dates']])] },
+  { id: 'p4', area: 'House', name: 'Home dashboard', repo: 'you/home-dashboard', status: 'moving', next: 24, touched: 'Last touched 2 days ago', strands: [part('code', 21, 2, [[24, 'Add the power meter'], [25, 'Night mode']]), part('elec', 0, 0, [[26, '*Choose a screen'], [27, 'Wire the power supply']])] },
+  { id: 'p5', area: 'House', name: 'Garden shed', repo: 'you/garden-shed', status: 'waiting', next: 3, touched: 'Last touched 3 weeks ago', strands: [part('build', 0, 0, [[1, '*Lay the base'], [2, '*Raise the frame'], [3, 'Fit the roof in dry weather'], [4, 'Paint']])] },
+  { id: 'p6', area: 'Gadgets', name: 'Greenhouse monitor', repo: 'you/greenhouse-monitor', status: 'moving', next: 23, touched: 'Last touched today', strands: [part('code', 14, 4, [[19, 'Alert on frost'], [20, 'Chart the humidity']]), part('elec', 0, 0, [[21, '*Test on a breadboard'], [22, '*Order the circuit board'], [23, 'Solder the second board']]), part('build', 0, 0, [[24, '*Measure the mounting spot'], [25, 'Print the case'], [26, 'Seal against damp']])] },
+  { id: 'p7', area: 'Gadgets', name: 'Doorbell camera', repo: 'you/doorbell-camera', status: 'waiting', next: 17, touched: 'Last touched 12 days ago', strands: [part('code', 4, 9, [[14, 'Send a phone alert'], [15, 'Save clips']]), part('elec', 0, 0, [[16, '*Pick the camera module'], [17, 'Receive the camera module'], [18, 'Run power to the door']])] },
+  { id: 'p8', area: 'Workshop', name: 'CNC controller', repo: 'you/cnc-controller', status: 'resting', next: 17, touched: 'Last touched 2 months ago', strands: [part('code', 11, 5, [[17, 'Tune the motor drivers'], [18, 'Pause a job']]), part('elec', 0, 0, [[19, '*Wire the drivers'], [20, '*Add an emergency stop'], [21, 'Shield the cables']]), part('build', 0, 0, [[22, '*Mount the rails'], [23, 'Build the enclosure']])] },
+  { id: 'p9', area: 'Workshop', name: 'Workbench rebuild', repo: 'you/workbench-rebuild', status: 'moving', next: 3, touched: 'Last touched 5 days ago', strands: [part('build', 0, 0, [[1, '*Cut the legs'], [2, '*Join the frame'], [3, 'Glue up the top'], [4, 'Fit the vice']])] }
+];
+const total = (s) => s.closed + s.more + s.issues.length;
+const closed = (s) => s.closed + s.issues.filter((t) => t.done).length;
+const share = (s) => total(s) ? closed(s) / total(s) : 0;
+const open = (p) => p.strands.flatMap((s) => s.issues.filter((t) => !t.done));
+const nextIssue = (p) => open(p).find((t) => t.n === p.next) || open(p)[0];
+const nextText = (p) => { const t = nextIssue(p); return t ? t.text : p.strands.some(total) ? 'All listed issues closed' : 'No issues yet'; };
+const overall = (p) => Math.round(100 * p.strands.reduce((n, s) => n + share(s), 0) / p.strands.length);
+const bar = (s) => { const k = KIND[s.kind], v = Math.round(share(s) * 100); return 'linear-gradient(90deg, ' + k[1] + ' ' + v + '%, ' + k[2] + ' ' + v + '%)'; };
+const ring = (p) => {
+  const n = p.strands.length, gap = n > 1 ? 8 : 0, size = 360 / n, out = [];
+  p.strands.forEach((s, i) => {
+    const a = i * size, b = a + size - gap, m = a + (b - a) * share(s), k = KIND[s.kind];
+    out.push(k[1] + ' ' + a + 'deg ' + m + 'deg', k[2] + ' ' + m + 'deg ' + b + 'deg');
+    if (gap) out.push('#ffffff ' + b + 'deg ' + (a + size) + 'deg');
+  });
+  return 'conic-gradient(' + out.join(', ') + ')';
+};
+const curve = (x1, y1, x2, y2) => { const m = (x1 + x2) / 2; return 'M' + x1 + ' ' + y1 + 'C' + m + ' ' + y1 + ' ' + m + ' ' + y2 + ' ' + x2 + ' ' + y2; };
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { projects: START, sel: 'p6', filter: 'all', adding: false, draft: '', draftKind: null, w: 1080, h: 900, zoom: 1, dx: 0, dy: 0, held: false, form: this.blank() };
+    this.mapRef = (el) => { this.mapEl = el; };
+  }
+  blank() { return { name: '', area: 'Web and apps', code: true, elec: false, build: false, repo: '' }; }
+  componentDidMount() {
+    const measure = () => { const el = this.mapEl; if (el && el.clientWidth && (el.clientWidth !== this.state.w || el.clientHeight !== this.state.h)) this.setState({ w: el.clientWidth, h: el.clientHeight }); };
+    measure();
+    if (this.mapEl && window.ResizeObserver) { this.ro = new ResizeObserver(measure); this.ro.observe(this.mapEl); }
+  }
+  componentWillUnmount() { if (this.ro) this.ro.disconnect(); }
+  edit(fn) { this.setState((s) => ({ projects: s.projects.map((p) => p.id === s.sel ? fn(p) : p) })); }
+  editStrand(i, fn) { this.edit((p) => ({ ...p, touched: 'Last touched today', strands: p.strands.map((s, j) => j === i ? fn(s) : s) })); }
+  layout() {
+    const { projects, sel } = this.state, areas = [], nodes = [], twigs = [];
+    let top = -60, bottom = 60;
+    [-1, 1].forEach((side) => {
+      const groups = AREAS.filter((a) => a[1] === side).map(([name]) => ({ name, items: projects.filter((p) => p.area === name) }));
+      const room = (p) => p.id === sel ? Math.max(92, p.strands.length * 58 + 16) : 92;
+      const total = groups.reduce((n, g) => n + g.items.reduce((m, p) => m + room(p), 0), 0) + 36;
+      let y = -total / 2;
+      top = Math.min(top, y); bottom = Math.max(bottom, -y);
+      groups.forEach((g) => {
+        const from = y;
+        g.items.forEach((p) => {
+          const cy = y + room(p) / 2;
+          nodes.push({ p, side, cy, left: side > 0 ? 285 : -517 });
+          if (p.id === sel) p.strands.forEach((s, i) => twigs.push({ s, side, cy: cy + (i - (p.strands.length - 1) / 2) * 58, from: cy, left: side > 0 ? 557 : -707 }));
+          y += room(p);
+        });
+        areas.push({ name: g.name, side, cy: (from + y) / 2 });
+        y += 36;
+      });
+    });
+    return { areas, nodes, twigs, top, bottom };
+  }
+  renderVals() {
+    const st = this.state, L = this.layout();
+    const sel = st.projects.find((p) => p.id === st.sel);
+    const chosen = L.nodes.find((n) => n.p.id === st.sel);
+    const shown = (p) => st.filter === 'all' || p.status === st.filter;
+    let dim = '', norm = '', hot = '';
+    L.areas.forEach((a) => {
+      const d = curve(a.side * 58, 0, a.side * 114, a.cy);
+      if (a.name === sel.area) hot += d; else norm += d;
+    });
+    L.nodes.forEach((n) => {
+      const a = L.areas.find((x) => x.name === n.p.area), d = curve(a.side * 242, a.cy, a.side * 285, n.cy);
+      if (n === chosen) hot += d; else if (shown(n.p)) norm += d; else dim += d;
+    });
+    L.twigs.forEach((t) => { hot += curve(t.side * 517, t.from, t.side * 557, t.cy); });
+    const x0 = chosen.side < 0 ? -707 : -517, x1 = chosen.side > 0 ? 707 : 517;
+    const fit = Math.min((st.w - 48) / (x1 - x0), (st.h - 150) / (L.bottom - L.top));
+    const k = Math.max(0.72, Math.min(1.1, fit)) * st.zoom;
+    const fits = (x1 - x0) * k <= st.w;
+    const cx = fits ? (x0 + x1) / 2 : chosen.side * (st.w < 560 ? 401 : 460);
+    const cy = (L.bottom - L.top) * k <= st.h ? 0 : chosen.cy;
+    const tx = st.w / 2 - cx * k + st.dx, ty = st.h / 2 - cy * k + st.dy;
+    const tab = (on) => on ? { bg: '#1d4a42', fg: '#ffffff' } : { bg: '#e6ede9', fg: '#17211e' };
+    const field = (key) => (e) => { const v = e.target.value; this.setState((s) => ({ form: { ...s.form, [key]: v } })); };
+    return {
+      mapRef: this.mapRef,
+      worldClass: st.held ? 'world held' : 'world',
+      transform: 'translate(' + tx + 'px, ' + ty + 'px) scale(' + k + ')',
+      edges: norm || 'M0 0', edgesDim: dim || 'M0 0', edgesHot: hot || 'M0 0',
+      areas: L.areas.map((a) => ({ name: a.name, left: a.side > 0 ? 114 : -242, top: a.cy - 26 })),
+      nodes: L.nodes.map((n) => {
+        const p = n.p, on = p.id === st.sel, wait = p.status === 'waiting', rest = p.status === 'resting';
+        const sub = wait ? 'Waiting: ' + nextText(p) : rest ? 'Resting' : nextText(p);
+        return {
+          name: p.name, sub, on, pct: overall(p), ring: ring(p), left: n.left, top: n.cy - 36,
+          aria: p.name + ', ' + overall(p) + ' percent, ' + sub,
+          border: on ? '4px solid #ffc933' : rest ? '2px dashed #6c7d76' : '2px solid #ffffff',
+          bg: rest ? '#dbe5e0' : '#ffffff', opacity: shown(p) || on ? 1 : 0.3,
+          subColor: wait ? '#a3300f' : '#4c5a55', subWeight: wait ? 600 : 400,
+          pick: () => this.setState({ sel: p.id, adding: false, draftKind: null, dx: 0, dy: 0 })
+        };
+      }),
+      twigs: L.twigs.map((t) => ({ label: KIND[t.s.kind][0], pct: Math.round(share(t.s) * 100), bar: bar(t.s), left: t.left, top: t.cy - 24 })),
+      filters: [['all', 'All']].concat(STATUS).map(([id, label]) => ({ label, on: st.filter === id, ...tab(st.filter === id), count: id === 'all' ? st.projects.length : st.projects.filter((p) => p.status === id).length, pick: () => this.setState({ filter: id }) })),
+      statuses: STATUS.map(([id, label]) => ({ label, on: sel.status === id, ...tab(sel.status === id), pick: () => this.edit((p) => ({ ...p, status: id })) })),
+      sel: { name: sel.name, repo: sel.repo, touched: sel.touched, next: String((nextIssue(sel) || { n: 0 }).n), nextLabel: sel.status === 'waiting' ? 'Waiting for' : 'Next step' },
+      openIssues: open(sel).length ? open(sel).map((t) => ({ n: String(t.n), text: t.text })) : [{ n: '0', text: nextText(sel) }],
+      setNext: (e) => { const v = Number(e.target.value); this.edit((p) => ({ ...p, next: v })); },
+      strands: sel.strands.map((s, i) => ({
+        label: KIND[s.kind][0], color: KIND[s.kind][1], bar: bar(s),
+        count: total(s) ? closed(s) + ' of ' + total(s) + ' closed' : 'No issues yet', more: s.more, hasMore: s.more > 0,
+        issues: s.issues.map((t) => ({ ...t, toggle: () => this.editStrand(i, (x) => ({ ...x, issues: x.issues.map((y) => y.n === t.n ? { ...y, done: !y.done } : y) })) }))
+      })),
+      draft: st.draft, draftKind: st.draftKind || sel.strands[0].kind,
+      setDraft: (e) => { const v = e.target.value; this.setState({ draft: v }); },
+      setDraftKind: (e) => { const v = e.target.value; this.setState({ draftKind: v }); },
+      addIssue: (e) => {
+        e.preventDefault();
+        const text = st.draft.trim(), kind = st.draftKind || sel.strands[0].kind;
+        if (!text) return;
+        this.edit((p) => {
+          const n = 1 + p.strands.reduce((m, s) => m + total(s), 0), issue = { n, text, done: false };
+          const has = p.strands.some((s) => s.kind === kind);
+          const strands = has ? p.strands.map((s) => s.kind === kind ? { ...s, issues: s.issues.concat(issue) } : s) : p.strands.concat({ ...part(kind, 0, 0, []), issues: [issue] });
+          return { ...p, touched: 'Last touched today', strands };
+        });
+        this.setState({ draft: '' });
+      },
+      showAdd: st.adding, showDetail: !st.adding, form: st.form,
+      openAdd: () => this.setState({ adding: true }), closeAdd: () => this.setState({ adding: false }),
+      setName: field('name'), setArea: field('area'), setRepo: field('repo'),
+      kindChoices: Object.keys(KIND).map((id) => ({ id, label: KIND[id][0], color: KIND[id][1], on: st.form[id], toggle: () => this.setState((s) => ({ form: { ...s.form, [id]: !s.form[id] } })) })),
+      create: (e) => {
+        e.preventDefault();
+        const f = st.form, name = f.name.trim(), kinds = Object.keys(KIND).filter((x) => f[x]);
+        if (!name) return;
+        const strands = (kinds.length ? kinds : ['build']).map((x) => part(x, 0, 0, []));
+        const id = 'n' + Date.now(), repo = f.repo.trim() || 'you/' + name.toLowerCase().replace(/\s+/g, '-');
+        this.setState({ projects: st.projects.concat({ id, area: f.area, name, repo, status: 'moving', next: 0, touched: 'Added today', strands }), sel: id, adding: false, draftKind: null, filter: 'all', form: this.blank(), dx: 0, dy: 0 });
+      },
+      zoomIn: () => this.setState((s) => ({ zoom: Math.min(2, s.zoom * 1.2) })),
+      zoomOut: () => this.setState((s) => ({ zoom: Math.max(0.5, s.zoom / 1.2) })),
+      recenter: () => this.setState({ zoom: 1, dx: 0, dy: 0 }),
+      panStart: (e) => {
+        if (e.target.closest('button')) return;
+        this.drag = { x: e.clientX - st.dx, y: e.clientY - st.dy };
+        e.currentTarget.setPointerCapture(e.pointerId);
+        this.setState({ held: true });
+      },
+      panMove: (e) => { if (this.drag) this.setState({ dx: e.clientX - this.drag.x, dy: e.clientY - this.drag.y }); },
+      panEnd: () => { if (this.drag) { this.drag = null; this.setState({ held: false }); } }
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Progress Map</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header id="top"></header>
+<div id="notice" role="alert"></div>
+<main>
+<section id="map" aria-label="Project map">
+<div id="world" class="held"></div>
+<div id="legend"><span><i style="background:#2447b5"></i>Code</span><span><i style="background:#ee8a2e"></i>Electronics</span><span><i style="background:#a8437f"></i>Build</span></div>
+<div id="zoom"><button type="button" id="out" aria-label="Zoom out">−</button><button type="button" id="in" aria-label="Zoom in">+</button><button type="button" id="center">Recenter</button></div>
+</section>
+<aside id="panel" aria-label="Details"></aside>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

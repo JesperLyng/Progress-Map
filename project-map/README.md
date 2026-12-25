@@ -1,0 +1,36 @@
+# Progress Map
+
+A mind map of your projects. Each project is a GitHub repo and its progress comes from the issues in it.
+
+## Start
+
+    node server.mjs
+
+Then open http://localhost:4780. It needs Node 20 or newer and has nothing to install.
+
+## What goes where
+
+- **On GitHub:** issues. Creating one here creates it there, ticking closes it, unticking reopens it.
+- **In your private `ProgressMapData` repo:** the projects on the map, as one open issue each. The name is fixed in `cards.mjs`, and the repo must belong to the account your token is for.
+- **In `data/`:** your token. On Windows it's encrypted for your user account. Don't share this folder.
+
+The map reads GitHub when the page loads and when you press Refresh.
+
+## Project issues
+
+You can edit these on GitHub, then press Refresh:
+
+- **Title:** the project's name.
+- **Labels:** `group: House` sets the group. `status: moving`, `status: waiting` or `status: resting` sets the status.
+- **`Repo`, `Parts` and `Next step` lines:** the repo, what the project involves (main part first), and the chosen issue, such as `you/recipe-box#12`. Other text is left alone.
+- **Closing the issue** takes the project off the map. Reopening it brings it back.
+
+## Parts
+
+A project's first part counts every issue without another part's label. The other parts count issues labelled `code`, `electronics` or `build`. Creating an issue adds the label for you.
+
+## Tests
+
+    node --test
+
+The tests use `fake-github.mjs`, never real repos.

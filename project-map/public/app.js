@@ -1,0 +1,276 @@
+const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics', '#ee8a2e', '#fbe0c8'], build: ['Build', '#a8437f', '#ecd2e1'] };
+const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
+const LISTED = 8;
+const $ = (id) => document.getElementById(id);
+const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, group: null, filter: 'all', adding: false, changing: false, busy: '', error: '', repos: null, draft: '', draftKind: '', form: blank() };
+const view = { zoom: 1, dx: 0, dy: 0 };
+function blank() { return { repo: '', name: '', area: '', kinds: ['code'] }; }
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === undefined || v === null) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style') Object.assign(el.style, v);
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false));
+  return el;
+}
+
+// Data
+async function api(method, path, data) {
+  let res;
+  try {
+    res = await fetch('/api/' + path, { method, headers: data && { 'Content-Type': 'application/json' }, body: data && JSON.stringify(data) });
+  } catch { throw new Error("The app isn't running. Start it again, then refresh."); }
+  const out = await res.json();
+  if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status });
+  return out;
+}
+async function doing(what, fn) {
+  if (state.busy) return;
+  state.busy = what; state.error = ''; render();
+  try { await fn(); } catch (e) { state.error = e.message; }
+  state.busy = ''; render();
+}
+const refresh = () => doing('refresh', async () => {
+  try {
+    const r = await api('GET', 'map');
+    Object.assign(state, { connected: r.connected, problem: r.problem || '', login: r.login, projects: r.projects || [], at: r.fetchedAt && new Date(r.fetchedAt) });
+    if (!current()) state.sel = state.projects[0]?.repo || null;
+  } catch (e) { if (e.status === 401) state.connected = false; throw e; } finally { state.loaded = true; }
+});
+const current = () => state.projects.find((p) => p.repo === state.sel);
+const swap = (p) => { state.projects = state.projects.map((x) => x.repo === p.repo ? p : x); };
+const total = (part) => part.open + part.closed;
+const share = (part) => total(part) ? part.closed / total(part) : 0;
+const overall = (p) => Math.round(100 * p.parts.reduce((n, x) => n + share(x), 0) / p.parts.length);
+const open = (p) => p.issues.filter((i) => !i.done);
+const next = (p) => open(p).find((i) => i.number === p.next) || open(p)[0];
+function summary(p) {
+  if (p.error) return "Can't read issues";
+  const n = next(p), what = n ? n.title : p.parts.some(total) ? 'All issues closed' : 'No issues yet';
+  return p.status === 'resting' ? 'Resting' : p.status === 'waiting' ? 'Waiting: ' + what : what;
+}
+function ago(iso) {
+  if (!iso) return '';
+  const days = Math.max(0, Math.floor((Date.now() - new Date(iso)) / 864e5));
+  const f = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+  return 'Last activity ' + (days < 14 ? f.format(-days, 'day') : days < 60 ? f.format(-Math.round(days / 7), 'week') : days < 730 ? f.format(-Math.round(days / 30), 'month') : f.format(-Math.round(days / 365), 'year'));
+}
+
+// Map
+const bar = (x) => { const [, on, off] = KIND[x.kind], v = Math.round(share(x) * 100); return `linear-gradient(90deg, ${on} ${v}%, ${off} ${v}%)`; };
+function ring(p) {
+  const n = p.parts.length, gap = n > 1 ? 8 : 0, size = 360 / n;
+  return `conic-gradient(${p.parts.map((x, i) => {
+    const [, on, off] = KIND[x.kind], a = i * size, b = a + size - gap, m = a + (b - a) * share(x);
+    return `${on} ${a}deg ${m}deg, ${off} ${m}deg ${b}deg` + (gap ? `, #fff ${b}deg ${a + size}deg` : '');
+  }).join(', ')})`;
+}
+const curve = (x1, y1, x2, y2) => { const m = (x1 + x2) / 2; return `M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`; };
+const ROOM = 92, TWIG = 58, GAP = 36;
+function layout() {
+  const groups = [...Map.groupBy(state.projects, (p) => p.area)].map(([name, items]) => ({ name, items }));
+  const sides = { '-1': [], 1: [] }, load = { '-1': 0, 1: 0 };
+  for (const g of groups) { const s = load[1] < load[-1] ? 1 : -1; sides[s].push(g); load[s] += g.items.length; }
+  const out = { areas: [], nodes: [], twigs: [], top: -60, bottom: 60 };
+  for (const side of [-1, 1]) {
+    const room = (p) => p.repo === state.sel ? Math.max(ROOM, p.parts.length * TWIG + 16) : ROOM;
+    const height = sides[side].reduce((n, g) => n + g.items.reduce((m, p) => m + room(p), 0), 0) + GAP * Math.max(0, sides[side].length - 1);
+    let y = -height / 2;
+    out.top = Math.min(out.top, y); out.bottom = Math.max(out.bottom, -y);
+    for (const g of sides[side]) {
+      const from = y;
+      for (const p of g.items) {
+        const cy = y + room(p) / 2;
+        out.nodes.push({ p, side, cy });
+        if (p.repo === state.sel) p.parts.forEach((part, i) => out.twigs.push({ part, side, from: cy, cy: cy + (i - (p.parts.length - 1) / 2) * TWIG }));
+        y += room(p);
+      }
+      out.areas.push({ name: g.name, side, cy: (from + y) / 2 });
+      y += GAP;
+    }
+  }
+  return out;
+}
+let L = layout();
+const px = (n) => n + 'px';
+function place() {
+  const W = $('map').clientWidth, H = $('map').clientHeight, on = L.nodes.find((n) => n.p.repo === state.sel);
+  const x0 = !L.nodes.some((n) => n.side < 0) ? -58 : on?.side < 0 ? -707 : -517, x1 = !L.nodes.some((n) => n.side > 0) ? 58 : on?.side > 0 ? 707 : 517;
+  const k = Math.max(0.72, Math.min(1.1, (W - 48) / (x1 - x0), (H - 150) / (L.bottom - L.top))) * view.zoom;
+  const cx = (x1 - x0) * k <= W || !on ? (x0 + x1) / 2 : on.side * (731 - W / 2 / k);
+  const cy = (L.bottom - L.top) * k <= H || !on ? 0 : on.cy;
+  $('world').style.transform = `translate(${W / 2 - cx * k + view.dx}px, ${H / 2 - cy * k + view.dy}px) scale(${k})`;
+}
+function drawMap() {
+  L = layout();
+  const sel = current(), line = { dim: '', plain: '', hot: '' };
+  const shown = (p) => state.filter === 'all' || p.status === state.filter;
+  for (const a of L.areas) line[a.name === sel?.area ? 'hot' : 'plain'] += curve(a.side * 58, 0, a.side * 114, a.cy);
+  for (const n of L.nodes) {
+    const a = L.areas.find((x) => x.name === n.p.area);
+    line[n.p === sel ? 'hot' : shown(n.p) ? 'plain' : 'dim'] += curve(a.side * 242, a.cy, a.side * 285, n.cy);
+  }
+  for (const t of L.twigs) line.hot += curve(t.side * 517, t.from, t.side * 557, t.cy);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('width', 1); svg.setAttribute('height', 1);
+  for (const [d, color, w] of [[line.dim, '#50786f', 2], [line.plain, '#b9d3cb', 3], [line.hot, '#ffc933', 4]]) {
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', d); path.setAttribute('stroke', color); path.setAttribute('stroke-width', w); svg.append(path);
+  }
+  $('world').replaceChildren(svg, h('div', { className: 'hub' }, 'My projects'),
+    ...L.areas.map((a) => h('button', {
+      type: 'button', className: 'area', 'data-k': 'area ' + a.name, 'aria-pressed': String(state.group === a.name), 'aria-label': `Edit group ${a.name}`, style: { left: px(a.side > 0 ? 114 : -242), top: px(a.cy - 26) },
+      onclick: () => { Object.assign(state, { group: a.name, adding: false, changing: false }); render(); $('panel').querySelector('input').select(); },
+    }, a.name)),
+    ...L.nodes.map(({ p, side, cy }) => h('button', {
+      type: 'button', className: `node ${p.status}${shown(p) || p === sel ? '' : ' dim'}`, 'data-k': 'node ' + p.repo, 'aria-pressed': String(p === sel),
+      'aria-label': `${p.name}, ${overall(p)} percent, ${summary(p)}`, style: { left: px(side > 0 ? 285 : -517), top: px(cy - 36) },
+      onclick: () => { Object.assign(state, { sel: p.repo, group: null, adding: false, changing: false, draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); },
+    }, h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, overall(p))),
+      h('span', { className: 'words' }, h('b', null, p.name), h('span', { className: p.error || p.status === 'waiting' ? 'wait' : '' }, summary(p))))),
+    ...L.twigs.map((t) => h('div', { className: 'twig', style: { left: px(t.side > 0 ? 557 : -707), top: px(t.cy - 24) } },
+      h('span', null, h('span', null, KIND[t.part.kind][0]), h('span', null, Math.round(share(t.part) * 100) + '%')), h('div', { className: 'bar', style: { background: bar(t.part) } }))));
+  place();
+}
+
+// Header and panel
+const submit = (fn) => (e) => { e.preventDefault(); fn(); };
+function drawTop() {
+  const tab = (id, label, n) => h('button', { type: 'button', 'data-k': 'filter ' + id, 'aria-pressed': String(state.filter === id), onclick: () => { state.filter = id; render(); } }, `${label} ${n}`);
+  $('top').replaceChildren(h('h1', null, 'Progress Map'), ...(state.connected ? [
+    h('div', { className: 'group', role: 'group', 'aria-label': 'Show projects by status' }, tab('all', 'All', state.projects.length),
+      Object.entries(STATUS).map(([id, label]) => tab(id, label, state.projects.filter((p) => p.status === id).length))),
+    h('div', { className: 'end' },
+      h('span', { className: 'soft small', role: 'status' }, state.busy === 'refresh' ? 'Reading GitHub…' : state.at ? 'Updated ' + state.at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''),
+      h('button', { type: 'button', 'data-k': 'refresh', disabled: !!state.busy, onclick: refresh }, 'Refresh'),
+      h('button', { type: 'button', 'data-k': 'change token', onclick: () => { Object.assign(state, { changing: true, group: null, adding: false }); render(); $('panel').querySelector('input').focus(); } }, 'Change token'),
+      h('button', { type: 'button', 'data-k': 'add', className: 'add', onclick: startAdding }, 'Add project')),
+  ] : []));
+  $('notice').replaceChildren(...(state.error ? [h('span', null, state.error), h('button', { type: 'button', onclick: () => { state.error = ''; render(); } }, 'Dismiss')] : []));
+}
+async function startAdding() {
+  Object.assign(state, { adding: true, group: null, changing: false, repos: null }); render();
+  try { state.repos = (await api('GET', 'repos')).repos; } catch (e) { state.repos = []; state.error = e.message; }
+  render();
+}
+function connectForm() {
+  let input;
+  return h('form', { className: 'stack', onsubmit: submit(() => { const token = input.value; let ok = false; doing('connect', async () => { await api('POST', 'token', { token }); ok = true; Object.assign(state, { connected: true, changing: false }); }).then(() => ok && refresh()); }) },
+    h('h2', null, state.changing ? 'Change token' : 'Connect to GitHub'),
+    state.changing && h('div', null, `Connected as ${state.login}. The current token stays in use until GitHub accepts the new one. Your map is kept.`),
+    h('ol', null,
+      h('li', null, h('a', { href: 'https://github.com/settings/personal-access-tokens/new', target: '_blank', rel: 'noreferrer' }, 'Create a fine-grained token'), ' on GitHub.'),
+      h('li', null, 'Under Repository access, choose the repos you want on the map, or all of them.'),
+      h('li', null, 'Under Permissions, add Issues with Read and write.'),
+      h('li', null, 'Paste the token here.')),
+    h('label', { className: 'field' }, 'Token', input = h('input', { type: 'password', required: true, autocomplete: 'off', 'data-k': 'token' })),
+    h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy }, state.busy === 'connect' ? 'Checking…' : state.changing ? 'Use this token' : 'Connect'),
+      state.changing && h('button', { type: 'button', onclick: () => { state.changing = false; render(); } }, 'Cancel')),
+    h('div', { className: 'soft small' }, 'The token is saved on this computer and only sent to GitHub.'));
+}
+function addForm() {
+  const f = state.form, areas = [...new Set(state.projects.map((p) => p.area))];
+  const text = (key, props) => h('input', { value: f[key], 'data-k': 'form ' + key, oninput: (e) => { f[key] = e.target.value; }, ...props });
+  const main = Object.keys(KIND).find((k) => f.kinds.includes(k));
+  return h('form', { className: 'stack', onsubmit: submit(() => doing('add', async () => {
+    const { project } = await api('POST', 'projects', f);
+    state.projects.push(project);
+    Object.assign(state, { sel: project.repo, adding: false, filter: 'all', form: blank(), draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 });
+  })) },
+    h('h2', null, 'Add project'),
+    h('label', { className: 'field' }, 'GitHub repo', h('span', { className: 'soft small' }, state.repos ? `${state.repos.length} ${state.repos.length === 1 ? "repo" : "repos"} to choose from` : 'Loading your repos…'),
+      text('repo', { required: true, placeholder: 'owner/name', list: 'repos', autocomplete: 'off' })),
+    h('datalist', { id: 'repos' }, (state.repos || []).map((r) => h('option', { value: r }))),
+    h('div', { className: 'small' }, 'No repo yet? ', h('a', { href: 'https://github.com/new', target: '_blank', rel: 'noreferrer' }, 'Create one on GitHub'), ', then enter it here.'),
+    h('label', { className: 'field' }, 'Name', text('name', { placeholder: 'Same as the repo', maxLength: 80 })),
+    h('label', { className: 'field' }, 'Group on the map', text('area', { required: true, placeholder: 'Such as House or Workshop', list: 'areas', autocomplete: 'off', maxLength: 40 })),
+    h('datalist', { id: 'areas' }, areas.map((a) => h('option', { value: a }))),
+    h('fieldset', null, h('legend', null, 'What does it involve?'), Object.entries(KIND).map(([id, [label, color]]) => h('label', { className: 'check' },
+      h('input', { type: 'checkbox', 'data-k': 'kind ' + id, checked: f.kinds.includes(id), style: { accentColor: color }, onchange: () => { f.kinds = f.kinds.includes(id) ? f.kinds.filter((k) => k !== id) : [...f.kinds, id]; render(); } }), label)),
+      h('div', { className: 'soft small' }, main ? `Issues without a part label count as ${KIND[main][0]}.` : 'Choose at least one part.')),
+    h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy || !main }, state.busy === 'add' ? 'Adding…' : 'Add to map'),
+      h('button', { type: 'button', onclick: () => { state.adding = false; render(); } }, 'Cancel')));
+}
+function groupForm(name) {
+  let input;
+  const inside = state.projects.filter((p) => p.area === name);
+  const close = () => { state.group = null; render(); };
+  return h('div', { className: 'stack' },
+    h('form', { className: 'stack', onsubmit: submit(() => { const to = input.value; doing('group', async () => {
+      const r = await api('PATCH', 'groups', { group: name, name: to });
+      state.projects = state.projects.map((p) => p.area === name ? { ...p, area: r.name } : p); state.group = r.name;
+    }); }) },
+      h('h2', null, 'Edit group'),
+      h('label', { className: 'field' }, 'Name', input = h('input', { required: true, maxLength: 40, value: name, autocomplete: 'off' })),
+      h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy }, 'Rename'), h('button', { type: 'button', onclick: close }, 'Close'))),
+    h('div', { className: 'part' }, h('h3', null, 'Projects in this group'), h('div', { className: 'soft small' }, 'To move one, type another group. A new name makes a new group.')),
+    inside.map((p) => h('label', { className: 'field' }, p.name, h('input', { value: p.area, list: 'groups', maxLength: 40, autocomplete: 'off', 'data-k': 'move ' + p.repo, disabled: !!state.busy, onchange: (e) => {
+      const area = e.target.value; doing('group', async () => { const r = await api('PATCH', 'projects', { repo: p.repo, area }); swap({ ...p, ...r.fields }); });
+    } }))),
+    h('datalist', { id: 'groups' }, [...new Set(state.projects.map((p) => p.area))].map((a) => h('option', { value: a }))));
+}
+function details(p) {
+  const change = (fields) => doing('save', async () => { const r = await api('PATCH', 'projects', { repo: p.repo, ...fields }); swap({ ...p, ...r.fields }); });
+  const n = next(p), kind = state.draftKind || p.parts[0].kind;
+  const row = (i) => h('div', { className: 'check' },
+    h('input', { type: 'checkbox', id: 'i' + i.number, 'data-k': 'issue ' + i.number, checked: i.done, disabled: !!state.busy, style: { accentColor: KIND[i.kind][1] },
+      onchange: (e) => { const done = e.target.checked; doing('issue', async () => swap((await api('PATCH', 'issues', { repo: p.repo, number: i.number, done })).project)); } }),
+    h('span', null, h('label', { htmlFor: 'i' + i.number }, i.title), ' ', h('a', { href: i.url, target: '_blank', rel: 'noreferrer' }, '#' + i.number)));
+  return h('div', { className: 'stack' },
+    h('div', null, h('h2', null, p.name), p.url ? h('a', { href: p.url, target: '_blank', rel: 'noreferrer' }, p.repo) : p.repo, h('div', { className: 'soft' }, ago(p.touched))),
+    p.error && h('div', { className: 'words' }, h('span', { className: 'wait', style: { display: 'block' } }, p.error)),
+    h('div', { className: 'group', role: 'group', 'aria-label': 'Status' }, Object.entries(STATUS).map(([id, label]) => h('button', { type: 'button', 'data-k': 'status ' + id, 'aria-pressed': String(p.status === id), onclick: () => change({ status: id }) }, label))),
+    n && h('label', { className: 'field' }, p.status === 'waiting' ? 'Waiting for' : 'Next step',
+      h('select', { 'data-k': 'next', onchange: (e) => change({ next: Number(e.target.value) }) }, open(p).map((i) => h('option', { value: i.number, selected: i === n }, i.title)))),
+    p.parts.map((part) => {
+      const mine = p.issues.filter((i) => i.kind === part.kind), todo = mine.filter((i) => !i.done).slice(0, LISTED), done = mine.filter((i) => i.done).sort((a, b) => b.number - a.number).slice(0, 3);
+      const more = part.open - todo.length;
+      return h('section', { className: 'part' }, h('h3', null, h('span', null, KIND[part.kind][0]), h('span', null, total(part) ? `${part.closed} of ${total(part)} closed` : 'No issues yet')),
+        h('div', { className: 'bar', style: { background: bar(part) } }), h('div', null, todo.map(row), done.map(row)),
+        more > 0 && h('a', { href: p.url + '/issues', target: '_blank', rel: 'noreferrer' }, `${more} more open on GitHub`));
+    }),
+    p.url && h('form', { className: 'new', onsubmit: submit(() => { const title = state.draft.trim(); if (title) doing('create', async () => { const r = await api('POST', 'issues', { repo: p.repo, title, kind: state.draftKind || p.parts[0].kind }); swap(r.project); state.draft = ''; }); }) },
+      h('input', { 'aria-label': 'New issue', placeholder: 'New issue', maxLength: 256, value: state.draft, 'data-k': 'draft', oninput: (e) => { state.draft = e.target.value; } }),
+      h('select', { 'aria-label': 'Part for the new issue', 'data-k': 'draftKind', onchange: (e) => { state.draftKind = e.target.value; } }, Object.entries(KIND).map(([id, [label]]) => h('option', { value: id, selected: id === kind }, label))),
+      h('button', { disabled: !!state.busy }, state.busy === 'create' ? 'Creating…' : 'Create on GitHub')),
+    h('div', { className: 'foot small' }, h('button', { type: 'button', className: 'plain', onclick: () => {
+      if (confirm(`Remove ${p.name} from the map? Its repo and issues stay on GitHub.`)) doing('remove', async () => { await api('DELETE', 'projects', { repo: p.repo }); state.projects = state.projects.filter((x) => x.repo !== p.repo); state.sel = state.projects[0]?.repo || null; });
+    } }, 'Remove from map'), disconnect()));
+}
+const disconnect = () => h('button', { type: 'button', className: 'plain', onclick: () => {
+  if (confirm('Disconnect from GitHub? The saved token is deleted from this computer. Your map is kept.')) doing('disconnect', async () => { await api('DELETE', 'token', {}); Object.assign(state, { connected: false, projects: [], sel: null, adding: false, changing: false }); });
+} }, `Disconnect ${state.login}`);
+function drawPanel() {
+  const p = current();
+  $('panel').replaceChildren(
+    !state.loaded ? h('p', { className: 'soft' }, 'Reading GitHub…')
+      : state.connected === false || state.changing ? connectForm()
+        : state.connected === null || state.problem ? h('div', { className: 'stack' }, h('h2', null, "Can't load the map"), h('div', null, state.problem || 'The message at the top says why.'),
+          h('button', { type: 'button', className: 'main', disabled: !!state.busy, onclick: refresh }, 'Try again'))
+        : state.adding ? addForm()
+          : state.projects.some((x) => x.area === state.group) ? groupForm(state.group)
+          : p ? details(p)
+            : h('div', { className: 'stack' }, h('h2', null, 'Start your map'), h('div', null, 'Add a project to see its issues and progress here.'), h('button', { type: 'button', className: 'main', onclick: startAdding }, 'Add project'), h('div', { className: 'foot small' }, disconnect())));
+}
+function render() {
+  const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' ? was.value : null;
+  drawTop(); drawMap(); drawPanel();
+  const el = key && [...document.querySelectorAll('[data-k]')].find((x) => x.dataset.k === key);
+  if (el) { el.focus({ preventScroll: true }); if (range) el.setSelectionRange(...range); if (typed) el.value = typed; }
+}
+
+// Moving around the map
+let drag = null;
+$('map').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; drag = { x: e.clientX - view.dx, y: e.clientY - view.dy }; $('map').setPointerCapture(e.pointerId); $('world').classList.add('held'); });
+$('map').addEventListener('pointermove', (e) => { if (drag) { view.dx = e.clientX - drag.x; view.dy = e.clientY - drag.y; place(); } });
+for (const type of ['pointerup', 'pointercancel']) $('map').addEventListener(type, () => { drag = null; $('world').classList.remove('held'); });
+$('in').onclick = () => { view.zoom = Math.min(2, view.zoom * 1.2); place(); };
+$('out').onclick = () => { view.zoom = Math.max(0.5, view.zoom / 1.2); place(); };
+$('center').onclick = () => { Object.assign(view, { zoom: 1, dx: 0, dy: 0 }); place(); };
+new ResizeObserver(place).observe($('map'));
+refresh().then(() => setTimeout(() => $("world").classList.remove("held"), 50)); // no slide-in on load

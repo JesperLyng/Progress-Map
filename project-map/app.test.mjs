@@ -1,0 +1,130 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fakeGitHub } from './fake-github.mjs';
+import { withIssue } from './github.mjs';
+
+const PORT = 4791, base = `http://localhost:${PORT}`;
+const OLD = { repo: 'you/recipe-box', name: 'Recipe box', area: 'Web and apps', kinds: ['code'], status: 'waiting', next: 2 };
+let gh, dir, app;
+const start = () => new Promise((resolve) => {
+  const env = { ...process.env, PORT, MAP_DATA: dir, GITHUB_API: gh.url }; delete env.GITHUB_TOKEN;
+  app = spawn(process.execPath, ['server.mjs'], { env, cwd: import.meta.dirname, stdio: ['ignore', 'pipe', 'inherit'] });
+  app.stdout.once('data', resolve);
+});
+const stop = () => new Promise((r) => { app.once('exit', r); app.kill(); });
+const api = async (method, url, body, headers = { 'Content-Type': 'application/json' }) => {
+  const r = await fetch(base + '/api/' + url, { method, headers: body && headers, body: body && JSON.stringify(body) });
+  return { status: r.status, ...(await r.json()) };
+};
+before(async () => { gh = await fakeGitHub(); dir = await mkdtemp(path.join(os.tmpdir(), 'map-')); await writeFile(path.join(dir, 'projects.json'), JSON.stringify([OLD])); await start(); });
+after(async () => { await stop(); gh.close(); await rm(dir, { recursive: true }); });
+
+const repo = 'you/greenhouse-monitor', part = (p, kind) => { const x = p.parts.find((y) => y.kind === kind); return [x.closed, x.open]; };
+test('connects, and keeps the token encrypted across a restart', async () => {
+  assert.equal((await api('GET', 'map')).connected, false);
+  assert.equal((await api('GET', 'repos')).status, 401);
+  assert.equal((await api('POST', 'token', { token: 'github_pat_wrong' })).status, 401);
+  assert.equal((await api('POST', 'token', { token: 'github_pat_fake' })).login, 'you');
+  if (process.platform === 'win32') assert(!(await readFile(path.join(dir, 'token'), 'utf8')).includes('fake'));
+  await stop(); await start();
+  assert.equal((await api('GET', 'map')).connected, true);
+});
+const cards = () => gh.repos['you/ProgressMapData'];
+test('a list saved on this computer moves to GitHub once', async () => {
+  const { projects } = await api('GET', 'map');
+  const { repo, name, area, kinds, status, next } = projects[0];
+  assert.deepEqual({ repo, name, area, kinds, status, next }, OLD);
+  assert.deepEqual(cards()[0].labels.map((l) => l.name), ['group: Web and apps', 'status: waiting']);
+  assert.match(cards()[0].body, /^Repo: https:\/\/github.com\/you\/recipe-box\nParts: Code\nNext step: you\/recipe-box#2\n/);
+  await api('GET', 'map');
+  assert.equal(cards().length, 1);
+  assert.deepEqual((await readdir(dir)).sort(), ['projects.before-github.json', 'token']);
+});
+test('edits made on GitHub show up, and the rest of the issue is kept', async () => {
+  cards()[0].labels = [{ name: 'Group: Kitchen' }, { name: 'status: resting' }, { name: 'mine' }];
+  cards()[0].body = cards()[0].body.replace(/\n/g, '\r\n') + '\r\nMy own notes';
+  const p = (await api('GET', 'map')).projects[0];
+  assert.deepEqual([p.area, p.status, p.next], ['Kitchen', 'resting', 2]);
+  await api('PATCH', 'projects', { repo: OLD.repo, status: 'moving', next: 1 });
+  assert.match(cards()[0].body, /My own notes$/);
+  assert.match(cards()[0].body, /Next step: you\/recipe-box#1/);
+  assert.deepEqual(cards()[0].labels.map((l) => l.name), ['group: Kitchen', 'status: moving', 'mine']);
+});
+test('a missing or public data repo is explained, not written to', async () => {
+  const kept = cards(), before = gh.log.length;
+  gh.hidden.public = true;
+  assert.match((await api('GET', 'map')).problem, /is public/);
+  gh.hidden.public = false; delete gh.repos['you/ProgressMapData'];
+  assert.match((await api('GET', 'map')).problem, /can't find you\/ProgressMapData/);
+  gh.repos['you/ProgressMapData'] = kept;
+  assert.equal(gh.log.length, before);
+});
+test('removing a project closes its issue', async () => {
+  await api('DELETE', 'projects', { repo: OLD.repo });
+  assert.equal(cards()[0].state, 'closed');
+  assert.equal((await api('GET', 'map')).projects.length, 0);
+});
+test('a rejected new token leaves the old one working', async () => {
+  assert.equal((await api('POST', 'token', { token: 'github_pat_wrong' })).status, 401);
+  assert.equal((await api('GET', 'map')).login, 'you');
+  await stop(); await start();
+  assert.equal((await api('GET', 'map')).connected, true);
+});
+test('adds a project and counts issues by label', async () => {
+  const { project } = await api('POST', 'projects', { repo: 'https://github.com/' + repo, name: 'Greenhouse', area: 'Gadgets', kinds: ['build', 'code', 'electronics'] });
+  assert.deepEqual(['code', 'electronics', 'build'].map((k) => part(project, k)), [[1, 1], [1, 1], [0, 1]]);
+  assert.equal((await api('POST', 'projects', { repo, kinds: ['code'] })).status, 400);
+  assert.equal((await api('POST', 'projects', { repo: 'you/nope', kinds: ['code'] })).status, 400);
+  assert.equal((await api('GET', 'repos')).repos.length, 2);
+});
+test('creates issues with the right labels', async () => {
+  const a = await api('POST', 'issues', { repo, title: 'Seal against damp', kind: 'build' });
+  assert.deepEqual(part(a.project, 'build'), [0, 2]);
+  assert.deepEqual(gh.log.at(-1), ['POST', `/repos/${repo}/issues`, { title: 'Seal against damp', labels: ['build'] }]);
+  await api('POST', 'issues', { repo, title: 'Chart it', kind: 'code' });
+  assert.deepEqual(gh.log.at(-1)[2].labels, []);
+  assert.equal((await api('POST', 'issues', { repo, title: ' ', kind: 'code' })).status, 400);
+});
+test('closes and reopens, and a refresh agrees', async () => {
+  const closed = await api('PATCH', 'issues', { repo, number: 3, done: true });
+  assert.deepEqual(part(closed.project, 'electronics'), [2, 0]);
+  assert.deepEqual(part((await api('GET', 'map')).projects[0], 'electronics'), [2, 0]);
+  assert.deepEqual(part((await api('PATCH', 'issues', { repo, number: 3, done: false })).project, 'electronics'), [1, 1]);
+});
+test('a new part joins the project, status is kept', async () => {
+  await api('POST', 'projects', { repo: 'you/garden-shed', area: 'House', kinds: ['build'] });
+  const { project } = await api('POST', 'issues', { repo: 'you/garden-shed', title: 'Add a light', kind: 'electronics' });
+  assert.deepEqual(project.kinds, ['build', 'electronics']);
+  await api('PATCH', 'projects', { repo, status: 'waiting', next: 5 });
+  const p = (await api('GET', 'map')).projects[0];
+  assert.deepEqual([p.status, p.next], ['waiting', 5]);
+});
+test('groups can be renamed, merged and split', async () => {
+  const areas = async () => (await api('GET', 'map')).projects.map((p) => p.area);
+  assert.equal((await api('PATCH', 'groups', { group: 'Gadgets', name: ' Sensors ' })).name, 'Sensors');
+  assert.deepEqual(await areas(), ['Sensors', 'House']);
+  assert.equal((await api('PATCH', 'groups', { group: 'House', name: ' ' })).status, 400);
+  assert.equal((await api('PATCH', 'groups', { group: 'Nope', name: 'x' })).status, 400);
+  assert.equal((await api('PATCH', 'groups', { group: 'Sensors', name: 'house' })).name, 'House');
+  assert.deepEqual(await areas(), ['House', 'House']);
+  await api('PATCH', 'projects', { repo, area: 'Garden' });
+  assert.deepEqual(await areas(), ['Garden', 'House']);
+});
+test('other websites cannot use it', async () => {
+  const before = gh.log.length, body = { repo, title: 'x', kind: 'code' };
+  assert.equal((await api('POST', 'issues', body, { 'Content-Type': 'application/json', Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await api('POST', 'issues', body, { 'Content-Type': 'text/plain' })).status, 403);
+  const status = await new Promise((r) => http.get({ host: '127.0.0.1', port: PORT, path: '/api/map', headers: { Host: 'evil.example' } }, (x) => { x.resume(); r(x.statusCode); }));
+  assert.equal(status, 403);
+  assert.equal(gh.log.length, before);
+});
+test('a slow GitHub read still shows the change', () => {
+  const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };
+  assert.deepEqual(withIssue(live, { number: 1, title: 'a' }, 'code', true).parts[0], { kind: 'code', open: 0, closed: 1 });
+  assert.deepEqual(withIssue(live, { number: 2, title: 'b' }, 'code', false).parts[0], { kind: 'code', open: 2, closed: 0 });
+});
