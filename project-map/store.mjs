@@ -1,18 +1,11 @@
 // What stays on this computer: the token.
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
 const DIR = process.env.MAP_DATA || path.join(import.meta.dirname, 'data');
-const PROJECTS = path.join(DIR, 'projects.json'), TOKEN = path.join(DIR, 'token');
+const TOKEN = path.join(DIR, 'token');
 const missing = (e) => { if (e.code !== 'ENOENT') throw e; return null; };
-
-// Earlier versions kept the project list here. It now lives on GitHub (see cards.mjs).
-export async function oldProjects() {
-  const text = await readFile(PROJECTS, 'utf8').catch(missing);
-  return text ? JSON.parse(text) : null;
-}
-export const retireOldProjects = () => rename(PROJECTS, path.join(DIR, 'projects.before-github.json'));
 
 // On Windows the token file is encrypted for this Windows user (DPAPI).
 function dpapi(action, input) {

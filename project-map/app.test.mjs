@@ -2,14 +2,14 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fakeGitHub } from './fake-github.mjs';
 import { withIssue } from './github.mjs';
 
 const PORT = 4791, base = `http://localhost:${PORT}`;
-const OLD = { repo: 'you/recipe-box', name: 'Recipe box', area: 'Web and apps', kinds: ['code'], status: 'waiting', next: 2 };
+const FIRST = { repo: 'you/recipe-box', name: 'Recipe box', area: 'Web and apps', kinds: ['code'], status: 'waiting', next: 2 };
 let gh, dir, app;
 const start = () => new Promise((resolve) => {
   const env = { ...process.env, PORT, MAP_DATA: dir, GITHUB_API: gh.url }; delete env.GITHUB_TOKEN;
@@ -21,7 +21,7 @@ const api = async (method, url, body, headers = { 'Content-Type': 'application/j
   const r = await fetch(base + '/api/' + url, { method, headers: body && headers, body: body && JSON.stringify(body) });
   return { status: r.status, ...(await r.json()) };
 };
-before(async () => { gh = await fakeGitHub(); dir = await mkdtemp(path.join(os.tmpdir(), 'map-')); await writeFile(path.join(dir, 'projects.json'), JSON.stringify([OLD])); await start(); });
+before(async () => { gh = await fakeGitHub(); dir = await mkdtemp(path.join(os.tmpdir(), 'map-')); await start(); });
 after(async () => { await stop(); gh.close(); await rm(dir, { recursive: true }); });
 
 const repo = 'you/greenhouse-monitor', part = (p, kind) => { const x = p.parts.find((y) => y.kind === kind); return [x.closed, x.open]; };
@@ -35,22 +35,23 @@ test('connects, and keeps the token encrypted across a restart', async () => {
   assert.equal((await api('GET', 'map')).connected, true);
 });
 const cards = () => gh.repos['you/ProgressMapData'];
-test('a list saved on this computer moves to GitHub once', async () => {
+test('the project list is kept on GitHub, not on this computer', async () => {
+  await api('POST', 'projects', FIRST);
+  await api('PATCH', 'projects', { repo: FIRST.repo, status: FIRST.status, next: FIRST.next });
   const { projects } = await api('GET', 'map');
   const { repo, name, area, kinds, status, next } = projects[0];
-  assert.deepEqual({ repo, name, area, kinds, status, next }, OLD);
+  assert.deepEqual({ repo, name, area, kinds, status, next }, FIRST);
   assert.deepEqual(cards()[0].labels.map((l) => l.name), ['group: Web and apps', 'status: waiting']);
   assert.match(cards()[0].body, /^Repo: https:\/\/github.com\/you\/recipe-box\nParts: Code\nNext step: you\/recipe-box#2\n/);
-  await api('GET', 'map');
   assert.equal(cards().length, 1);
-  assert.deepEqual((await readdir(dir)).sort(), ['projects.before-github.json', 'token']);
+  assert.deepEqual(await readdir(dir), ['token']);
 });
 test('edits made on GitHub show up, and the rest of the issue is kept', async () => {
   cards()[0].labels = [{ name: 'Group: Kitchen' }, { name: 'status: resting' }, { name: 'mine' }];
   cards()[0].body = cards()[0].body.replace(/\n/g, '\r\n') + '\r\nMy own notes';
   const p = (await api('GET', 'map')).projects[0];
   assert.deepEqual([p.area, p.status, p.next], ['Kitchen', 'resting', 2]);
-  await api('PATCH', 'projects', { repo: OLD.repo, status: 'moving', next: 1 });
+  await api('PATCH', 'projects', { repo: FIRST.repo, status: 'moving', next: 1 });
   assert.match(cards()[0].body, /My own notes$/);
   assert.match(cards()[0].body, /Next step: you\/recipe-box#1/);
   assert.deepEqual(cards()[0].labels.map((l) => l.name), ['group: Kitchen', 'status: moving', 'mine']);
@@ -65,7 +66,7 @@ test('a missing or public data repo is explained, not written to', async () => {
   assert.equal(gh.log.length, before);
 });
 test('removing a project closes its issue', async () => {
-  await api('DELETE', 'projects', { repo: OLD.repo });
+  await api('DELETE', 'projects', { repo: FIRST.repo });
   assert.equal(cards()[0].state, 'closed');
   assert.equal((await api('GET', 'map')).projects.length, 0);
 });

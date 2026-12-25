@@ -2,7 +2,6 @@
 //   title: the project's name      labels: "group: House", "status: waiting"
 //   text:  Repo, Parts and Next step lines. Anything else in the text is left alone.
 import { call, ensureLabel, GitHubError, KINDS } from './github.mjs';
-import { oldProjects, retireOldProjects } from './store.mjs';
 
 const DATA_REPO = 'ProgressMapData'; // looked for in the account the token belongs to
 const COLORS = { group: '1d4a42', status: 'ffc933' };
@@ -71,12 +70,6 @@ async function load(token, login) {
     if (batch.length < 100) break;
   }
   repo = name; cards = found;
-  // Bring over a list saved on this computer by an earlier version. Safe to run again if it stops halfway.
-  const old = await oldProjects();
-  if (old) {
-    for (const p of old) if (!cards.some((c) => same(c.project.repo, p.repo))) cards.push(await send(token, 'POST', `/repos/${repo}/issues`, write(p)));
-    await retireOldProjects();
-  }
 }
 const ready = async (token, login) => { if (!cards) await load(token, login); };
 
