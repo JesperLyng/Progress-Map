@@ -20,7 +20,12 @@ fieldset{margin:0;padding:0;border:0}legend{padding:0;font-weight:500}
 #top .end{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .group{display:flex;flex-wrap:wrap;gap:6px}
 .add{background:var(--mark);font-weight:600}
-#notice:not(:empty){display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 24px;background:#fbe3da;color:#7d2409;font-weight:500}
+#notice>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:8px 24px;background:#fbe3da;color:#7d2409;font-weight:500}
+#notice>div>span{flex:1 1 280px}
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:600;line-height:1.4;background:#fff0c2;color:#5c4300}
+.badge.saved{background:#d3ecdc;color:#17512f}
+.badge.failed{background:#a3300f;color:#fff}
+.node .badge{position:absolute;right:8px;top:-12px}
 main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 #map{flex:999 1 560px;min-width:0;min-height:640px;position:relative;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;cursor:grab;background:linear-gradient(#2a5a51 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,#2a5a51 1px,transparent 1px) 0 0/40px 40px,var(--mat)}
 #panel{flex:1 1 340px;min-width:0;padding:24px}

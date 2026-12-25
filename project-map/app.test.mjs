@@ -124,6 +124,16 @@ test('other websites cannot use it', async () => {
   assert.equal(status, 403);
   assert.equal(gh.log.length, before);
 });
+test('a save that worked is not reported as failed when the read after it fails', async () => {
+  gh.hidden.failReads = true;
+  const r = await api('PATCH', 'issues', { repo, number: 2, done: true });
+  gh.hidden.failReads = false;
+  assert.deepEqual([r.status, r.project, r.issue.done], [200, null, true]);
+});
+test('a project can be added right after a restart, from a page that was already open', async () => {
+  await stop(); await start();
+  assert.equal((await api('POST', 'projects', { repo: 'you/recipe-box', area: 'House', kinds: ['code'] })).status, 200);
+});
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };
   assert.deepEqual(withIssue(live, { number: 1, title: 'a' }, 'code', true).parts[0], { kind: 'code', open: 0, closed: 1 });

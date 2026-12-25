@@ -8,13 +8,17 @@ export function fakeGitHub(port = 0) {
     'you/garden-shed': [issue(1, 'Lay the base', null, true), issue(2, 'Fit the roof <b>in dry weather</b>')],
   };
   repos['you/ProgressMapData'] = [];
-  const labels = {}, log = [], hidden = { public: false };
+  const labels = {}, log = [], hidden = { public: false, delay: 0, fail: false };
   const node = (i) => ({ number: i.number, title: i.title, url: i.html_url, updatedAt: i.updatedAt, labels: { nodes: i.labels } });
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
     const b = raw ? JSON.parse(raw) : {}, send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+    if (req.url.startsWith('/_set?')) { for (const [k, v] of new URL(req.url, 'http://x').searchParams) hidden[k] = JSON.parse(v); return send(200, hidden); }
+    if (hidden.delay) await new Promise((r) => setTimeout(r, hidden.delay));
     if (req.headers.authorization !== 'Bearer github_pat_fake') return send(401, { message: 'Bad credentials' });
     const url = new URL(req.url, 'http://x').pathname;
+    if (hidden.failReads && url === '/graphql') return send(500, { message: 'Read failed' });
+    if (hidden.fail && req.method !== 'GET' && url !== '/graphql') return send(500, { message: 'Server Error' });
     if (req.method !== 'GET' && url !== '/graphql') log.push([req.method, url, b]);
     if (url === '/user') return send(200, { login: 'you' });
     if (url === '/user/repos') return send(200, Object.keys(repos).map((full_name) => ({ full_name, archived: false, has_issues: true })));

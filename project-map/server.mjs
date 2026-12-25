@@ -7,7 +7,7 @@ import { forgetToken, loadToken, saveToken } from './store.mjs';
 
 const PORT = Number(process.env.PORT) || 4780;
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`];
-const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
+const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/changes.js': ['changes.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
 const STATUSES = ['moving', 'waiting', 'resting'];
 
 let token = await loadToken(), login = null;
@@ -24,6 +24,11 @@ async function find(repo) {
   return project;
 }
 const live = async (project) => (await readProjects(token, [project]))[0];
+// The write has already worked here, so a failed read must not look like a failed save.
+async function after(project, issue, kind, done) {
+  const read = await live(project).catch(() => null);
+  return { project: read && !read.error ? withIssue(read, issue, kind, done) : null, issue: { number: issue.number, title: issue.title, url: issue.html_url, kind, done } };
+}
 
 const routes = {
   'GET /api/map': async () => {
@@ -58,7 +63,7 @@ const routes = {
     const project = { repo, name: text(b.name, 80) || repo.split('/')[1], area: groupText(b.area) || DEFAULT_GROUP, kinds, status: 'moving', next: null };
     const read = await live(project);
     need(read.url, read.error);
-    return { project: { ...read, ...await addCard(token, login, project) } };
+    return { project: { ...read, ...await addCard(token, await me(), project) } };
   },
   'PATCH /api/projects': async (b) => {
     const project = await find(b.repo), fields = {};
@@ -82,11 +87,11 @@ const routes = {
     const title = text(b.title, 256);
     need(title, 'Give the issue a title.');
     need(Object.hasOwn(KINDS, b.kind), 'Choose a part for the issue.');
-    const issue = await createIssue(token, project, title, b.kind);
     if (!project.kinds.includes(b.kind)) {
       project = await changeCard(token, login, project.repo, { kinds: [...project.kinds, b.kind] });
     }
-    return { project: withIssue(await live(project), issue, b.kind, false) };
+    const issue = await createIssue(token, project, title, b.kind);
+    return after(project, issue, b.kind, false);
   },
   'PATCH /api/issues': async (b) => {
     const project = await find(b.repo);
@@ -94,7 +99,7 @@ const routes = {
     const issue = await setIssueDone(token, project.repo, b.number, b.done);
     const names = (issue.labels || []).map((l) => (l.name || l).toLowerCase());
     const kind = project.kinds.slice(1).find((k) => names.includes(KINDS[k].label)) || project.kinds[0];
-    return { project: withIssue(await live(project), issue, kind, b.done) };
+    return after(project, issue, kind, b.done);
   },
 };
 
