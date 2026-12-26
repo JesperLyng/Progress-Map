@@ -32,7 +32,7 @@ If there is no `map.json`, the map starts empty, and adding a project creates th
 
 A project's first part counts every issue without another part's label. The other parts count issues labelled `code`, `electronics` or `build`. Creating an issue adds the label for you.
 
-To remove a part, click it on the map, or use Edit on the project. Its issues and their labels are left alone on GitHub, and count under the first part instead. If you add a labelled part back, its issues return to it. A project always has at least one part.
+To remove or add a part, use Edit on the project. Its issues and their labels are left alone on GitHub, and count under the first part instead. If you add a labelled part back, its issues return to it. A project always has at least one part.
 
 ## Token permissions
 

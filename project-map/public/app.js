@@ -483,6 +483,7 @@ function projectName(p) {
   const close = () => { state.edit = null; render(); $('panel').querySelector('[data-k=edit]')?.focus(); };
   return h('form', { className: 'stack', onkeydown: (e) => { if (e.key === 'Escape') close(); }, onsubmit: submit(() => {
     if (!changeKinds(p, edit.kinds)) return;
+    if (!edit.kinds.includes(state.part)) state.part = null;
     // Separate changes, so one can fail without undoing the others.
     const name = edit.name.trim(), description = edit.description.replace(/\s+/g, ' ').trim();
     if (name && name !== p.name) change(p, { name }, `rename ${p.name} to ${name}`);
@@ -522,9 +523,7 @@ function details(p) {
       h('input', { 'aria-label': `New issue in ${KIND[kind][0]}`, placeholder: `New issue in ${KIND[kind][0]}`, maxLength: 256, value: state.draft, 'data-k': 'draft', oninput: (e) => { state.draft = e.target.value; } }),
       !state.part && h('select', { 'aria-label': 'Part for the new issue', 'data-k': 'draftKind', onchange: (e) => { state.draftKind = e.target.value; render(); } }, Object.entries(KIND).map(([id, [label]]) => h('option', { value: id, selected: id === kind }, label))),
       h('button', null, state.part ? `Create in ${KIND[kind][0]}` : 'Create on GitHub')),
-    h('div', { className: 'foot small' }, state.part && p.kinds.length > 1 && h('button', { type: 'button', className: 'plain', 'data-k': 'remove part', onclick: () => {
-      if (changeKinds(p, p.kinds.filter((k) => k !== state.part))) { state.part = null; render(); }
-    } }, `Remove ${KIND[state.part][0]} from this project`), disconnect()));
+    h('div', { className: 'foot small' }, disconnect()));
 }
 const disconnect = () => h('button', { type: 'button', className: 'plain', onclick: () => {
   if (confirm('Disconnect from GitHub? The saved token is deleted from this computer. Your map is kept.')) doing('disconnect', async () => { await api('DELETE', 'token', {}); changes.reset([]); Object.assign(state, { connected: false, sel: null, adding: false, changing: false }); });
