@@ -266,23 +266,6 @@ test('groups stay where they are dragged, and keep their place when renamed', as
   await api('PATCH', 'settings', { descriptions: 'repo' });
   await api('PATCH', 'groups', { group: 'Moved group', name: area });
 });
-test('map.json is created once from the old issues, which are left alone', async () => {
-  const issue = (number, title, body, labels, more) => ({ number, title, body, labels: labels.map((name) => ({ name })), state: 'open', ...more });
-  const old = gh.repos['you/ProgressMapData'] = [
-    issue(3, 'Recipes', 'Repo: https://github.com/you/recipe-box\r\nDescription: Good food\r\nParts: Code, Build\r\nNext step: you/recipe-box#2\r\n\r\nNote', ['group: Web', 'status: waiting', 'mine']),
-    issue(5, 'Boat', 'Repo: not attached yet\nParts: Build\nNext step: not chosen\n', ['group: House', 'status: moving']),
-    issue(6, 'Gone', 'Repo: you/garden-shed\nParts: Build\n', [], { state: 'closed' }),
-    issue(7, 'Map settings', 'Descriptions: map\nPosition of Web: 200, -40\n', []), issue(8, 'Something else', null, []),
-  ], before = JSON.stringify(old), kept = gh.files[FILE];
-  delete gh.files[FILE];
-  const get = async () => { const m = await api('GET', 'map'); return [m.settings, m.projects.map((p) => [p.id, p.name, p.description, p.area, p.status, p.repo, p.kinds, p.next])]; };
-  const want = [{ descriptions: 'map', positions: { Web: [200, -40] } }, [[3, 'Recipes', 'Good food', 'Web', 'waiting', 'you/recipe-box', ['code', 'build'], 2], [5, 'Boat', '', 'House', 'moving', null, ['build'], null]]];
-  assert.deepEqual(await get(), want);
-  const file = gh.files[FILE], writes = gh.log.length;
-  assert.deepEqual(await get(), want);
-  assert.deepEqual([gh.files[FILE], gh.log.length, JSON.stringify(old)], [file, writes, before]);
-  gh.files[FILE] = kept;
-});
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };
   assert.deepEqual(withIssue(live, { number: 1, title: 'a' }, 'code', true).parts[0], { kind: 'code', open: 0, closed: 1 });

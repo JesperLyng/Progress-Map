@@ -3,7 +3,6 @@
 //   projects: [{ id, name, description?, group, status, repo, parts, nextIssue }]
 // Anything else in the file is left alone.
 import { call, GitHubError, KINDS } from './github.mjs';
-import { readOldIssues } from './from-issues.mjs';
 
 const DATA_REPO = 'ProgressMapData', FILE = 'map.json', VERSION = 1; // the repo is looked for in the account the token belongs to
 const STATUSES = ['moving', 'waiting', 'resting'];
@@ -69,12 +68,8 @@ async function load(token, login) {
   });
   if (!info.private) throw new GitHubError(`${name} is public, so anyone could see your project list. Make it private in its GitHub settings, then refresh.`, 409);
   const found = await call(token, 'GET', path).catch((e) => e.http === 404 ? null : refused(e));
-  if (found) { file = { path, sha: found.sha, data: parse(Buffer.from(found.content, 'base64').toString('utf8')) }; return; }
-  // No file yet: start from the issues an earlier version of the app used, if there are any.
-  const old = info.has_issues ? await readOldIssues(token, name) : null;
-  const next = { path, data: complete(old || { projects: [] }) };
-  if (old) { tidyGroups(next.data); next.sha = await save(token, next, `Create ${FILE} from the project issues`); }
-  file = next;
+  // Without a file the map starts empty, and the first save creates it.
+  file = found ? { path, sha: found.sha, data: parse(Buffer.from(found.content, 'base64').toString('utf8')) } : { path, data: complete({ projects: [] }) };
 }
 const save = async (token, { path, sha, data }, message) =>
   (await call(token, 'PUT', path, { message, content: Buffer.from(toText(data)).toString('base64'), ...(sha && { sha }) }).catch(refused)).content.sha;

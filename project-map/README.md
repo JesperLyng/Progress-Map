@@ -26,7 +26,7 @@ Every save is a commit, so the history of `map.json` shows what changed, and you
 
 Drag a group on the map to move it with its projects. It snaps to the grid, unless you hold Shift.
 
-If there is no `map.json`, the app creates it from the project issues that earlier versions used (`from-issues.mjs`). It doesn't change those issues.
+If there is no `map.json`, the map starts empty, and adding a project creates the file.
 
 ## Parts
 
