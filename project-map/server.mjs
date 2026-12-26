@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { KINDS, GitHubError, whoAmI, listRepos, readProjects, createIssue, setDescription, setIssueDone, withIssue } from './github.mjs';
-import { addCard, changeCard, DEFAULT_GROUP, descriptionsInMap, forgetCards, isDataRepo, keepDescriptionsIn, knownProjects, readCards, removeCard, renameGroup } from './cards.mjs';
+import { addCard, changeCard, DEFAULT_GROUP, descriptionsInMap, forgetCards, groupPositions, isDataRepo, keepDescriptionsIn, knownProjects, placeGroups, readCards, removeCard, renameGroup } from './cards.mjs';
 import { forgetToken, loadToken, saveToken } from './store.mjs';
 
 const PORT = Number(process.env.PORT) || 4780;
@@ -51,7 +51,7 @@ const routes = {
       if (e.status === 409) return { connected: true, login, projects: [], problem: e.message }; // the data repo needs attention
       throw e;
     }
-    return { connected: true, login, settings: { descriptions: descriptionsInMap() ? 'map' : 'repo' }, projects: await readProjects(token, projects, descriptionsInMap()), fetchedAt: new Date().toISOString() };
+    return { connected: true, login, settings: { descriptions: descriptionsInMap() ? 'map' : 'repo', positions: groupPositions() }, projects: await readProjects(token, projects, descriptionsInMap()), fetchedAt: new Date().toISOString() };
   },
   'POST /api/token': async (b) => {
     const candidate = text(b.token, 500);
@@ -120,6 +120,12 @@ const routes = {
   'PATCH /api/settings': async (b) => {
     need(['map', 'repo'].includes(b.descriptions), 'Choose where to keep descriptions.');
     await keepDescriptionsIn(token, await me(), b.descriptions);
+    return {};
+  },
+  'PATCH /api/positions': async (b) => {
+    const all = Object.entries(b.positions && typeof b.positions === 'object' ? b.positions : { '': null });
+    need(all.length <= 200 && all.every(([name, at]) => name && name === groupText(name) && Array.isArray(at) && at.length === 2 && at.every((n) => Number.isInteger(n) && Math.abs(n) <= 20000)), 'Those positions are not valid.');
+    await placeGroups(token, await me(), Object.fromEntries(all));
     return {};
   },
   'PATCH /api/groups': async (b) => {

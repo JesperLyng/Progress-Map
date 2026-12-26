@@ -208,6 +208,23 @@ test('descriptions can be kept in the map instead, from then on', async () => {
   await api('PATCH', 'projects', { id, description: 'Back on the repo' });
   assert.deepEqual([gh.about['you/mapped'], (await get(id)).description], ['Back on the repo', 'Back on the repo']);
 });
+test('groups stay where they are dragged, and keep their place when renamed', async () => {
+  const at = async () => (await api('GET', 'map')).settings.positions, note = () => cards().find((c) => c.title === 'Map settings').body;
+  const area = (await api('GET', 'map')).projects[0].area;
+  assert.equal((await api('PATCH', 'positions', { positions: { [area]: [200, -120], 'Odd: name $&': [-160, 0] } })).status, 200);
+  await stop(); await start();
+  assert.deepEqual(await at(), { [area]: [200, -120], 'Odd: name $&': [-160, 0] });
+  await api('PATCH', 'settings', { descriptions: 'map' }); // other settings leave them alone
+  await api('PATCH', 'groups', { group: area, name: 'Moved group' });
+  assert.deepEqual(await at(), { 'Odd: name $&': [-160, 0], 'Moved group': [200, -120] });
+  for (const bad of [null, { A: [1] }, { A: [1.5, 2] }, { A: [1, 99999] }, { 'A\nRepo: x/y': [1, 2] }]) assert.equal((await api('PATCH', 'positions', { positions: bad })).status, 400);
+  await api('PATCH', 'positions', { positions: {} });
+  assert.deepEqual(await at(), {});
+  assert.doesNotMatch(note(), /^Position of/m);
+  assert.match(note(), /^Descriptions: map\r?\n[^]*Progress Map reads this issue/);
+  await api('PATCH', 'settings', { descriptions: 'repo' });
+  await api('PATCH', 'groups', { group: 'Moved group', name: area });
+});
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };
   assert.deepEqual(withIssue(live, { number: 1, title: 'a' }, 'code', true).parts[0], { kind: 'code', open: 0, closed: 1 });

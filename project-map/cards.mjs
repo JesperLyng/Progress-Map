@@ -1,7 +1,7 @@
 // The project list lives in a private GitHub repo: one open issue ("card") per project.
 //   title: the project's name      labels: "group: House", "status: waiting"
 //   text:  Repo, Parts and Next step lines, and a Description line when the map keeps it. Anything else in the text is left alone.
-// One more issue, without a Repo line, holds the map's settings.
+// One more issue, without a Repo line, holds the map's settings and where the groups are.
 import { call, ensureLabel, GitHubError, KINDS } from './github.mjs';
 
 const DATA_REPO = 'ProgressMapData'; // looked for in the account the token belongs to
@@ -11,10 +11,12 @@ const NAMES = { code: 'Code', electronics: 'Electronics', build: 'Build' };
 const NOTE = 'Progress Map reads this issue. Change the group and status with labels, and close the issue to take the project off the map.';
 export const DEFAULT_GROUP = 'Other';
 
-const SETTINGS_NOTE = "Progress Map reads this issue. Descriptions can be `repo` (saved to each GitHub repo) or `map` (saved in each project's issue here).";
+const SETTINGS_NOTE = "Progress Map reads this issue. Descriptions can be `repo` (saved to each GitHub repo) or `map` (saved in each project's issue here). Position lines are where groups were dragged to on the map, as distance right of and below the middle.";
 export const descriptionsInMap = () => settings?.descriptions === 'map';
 
-let settings = null; // { number, body, descriptions }
+export const groupPositions = () => settings?.positions || {};
+
+let settings = null; // { number, body, descriptions, positions: { House: [x, y] } }
 let repo = null, cards = null; // cards: [{ number, body, labels, project }]
 export const forgetCards = () => { repo = cards = settings = null; };
 export const isDataRepo = (name) => name.split('/')[1]?.toLowerCase() === DATA_REPO.toLowerCase();
@@ -45,7 +47,11 @@ function read(issue) {
 function readSettings(issue) {
   const body = issue.body || '';
   if (/^Repo:/im.test(body) || !/^Descriptions:/im.test(body) || issue.pull_request) return null;
-  return { number: issue.number, body, descriptions: line(body, 'Descriptions').toLowerCase() === 'map' ? 'map' : 'repo' };
+  const found = [...body.matchAll(/^Position of (.+): (-?\d{1,5}), (-?\d{1,5})[ \t]*\r?$/gim)];
+  return {
+    number: issue.number, body, descriptions: line(body, 'Descriptions').toLowerCase() === 'map' ? 'map' : 'repo',
+    positions: Object.fromEntries(found.map(([, name, x, y]) => [name, [Number(x), Number(y)]])),
+  };
 }
 function write(project, body = `\n${NOTE}`, labels = []) {
   const next = project.next ? `${project.repo}#${project.next}` : 'not chosen';
@@ -91,13 +97,22 @@ const ready = async (token, login) => { if (!cards) await load(token, login); };
 export const readCards = (token, login) => inTurn(async () => { await load(token, login); return list(); });
 export const knownProjects = (token, login) => inTurn(async () => { await ready(token, login); return list(); });
 
-export const keepDescriptionsIn = (token, login, where) => inTurn(async () => {
-  await ready(token, login);
-  if ((settings?.descriptions || 'repo') === where) return;
-  const body = setLine(settings?.body ?? `\n${SETTINGS_NOTE}`, 'Descriptions', where);
+async function saveSettings(token, descriptions, positions) {
+  const lines = Object.entries(positions).map(([name, [x, y]]) => `\nPosition of ${name}: ${x}, ${y}`).join('');
+  const body = setLine((settings?.body ?? `\n${SETTINGS_NOTE}`).replace(/^Position of .*(\r?\n|$)/gim, ''), 'Descriptions', descriptions)
+    .replace(/^Descriptions:.*$/im, (l) => l.trimEnd() + lines);
   settings = readSettings(settings
     ? await call(token, 'PATCH', `/repos/${repo}/issues/${settings.number}`, { body })
     : await call(token, 'POST', `/repos/${repo}/issues`, { title: 'Map settings', body, labels: [] }));
+}
+export const keepDescriptionsIn = (token, login, where) => inTurn(async () => {
+  await ready(token, login);
+  if ((settings?.descriptions || 'repo') === where) return;
+  await saveSettings(token, where, groupPositions());
+});
+export const placeGroups = (token, login, positions) => inTurn(async () => {
+  await ready(token, login);
+  await saveSettings(token, settings?.descriptions || 'repo', positions);
 });
 
 const cardFor = (id) => {
@@ -138,5 +153,7 @@ export const renameGroup = (token, login, from, to) => inTurn(async () => {
   if (!inside.length) throw new GitHubError("That group isn't on the map any more. Refresh to see the current ones.", 400);
   const name = groupName(cards.filter((c) => !inside.includes(c)), to);
   for (const card of inside) await update(token, card, { area: name });
+  const { [from]: at, ...others } = groupPositions();
+  if (at && name !== from) await saveSettings(token, settings.descriptions, { ...others, [name]: others[name] || at });
   return name;
 });

@@ -30,6 +30,8 @@ You can edit these on GitHub, then press Refresh:
 
 Settings are kept in an issue called "Map settings" in the same repo. `Descriptions: repo` saves descriptions to each GitHub repo, and is the default. `Descriptions: map` keeps them in the project issues instead. The app offers to switch when the token isn't allowed to change a repo's description.
 
+Drag a group on the map to move it with its projects. It snaps to the grid, unless you hold Shift. Lines such as `Position of House: 200, -120` in the same issue say how far right of and below the middle each group is. Until the first move there are none, and the app places the groups itself.
+
 ## Parts
 
 A project's first part counts every issue without another part's label. The other parts count issues labelled `code`, `electronics` or `build`. Creating an issue adds the label for you.
