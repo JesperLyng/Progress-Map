@@ -4,7 +4,7 @@ const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics'
 const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
 const LISTED = 8;
 const $ = (id) => document.getElementById(id);
-const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, group: null, filter: 'all', adding: false, changing: false, busy: '', error: '', repos: null, draft: '', draftKind: '', form: blank() };
+const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, group: null, filter: 'all', adding: false, changing: false, busy: '', error: '', repos: null, attach: '', draft: '', draftKind: '', form: blank() };
 const changes = createChanges(() => soon());
 const view = { zoom: 1, dx: 0, dy: 0 };
 function blank() { return { repo: '', name: '', area: '', kinds: ['code'] }; }
@@ -46,49 +46,49 @@ const refresh = () => doing('refresh', async () => {
     changes.reset(r.projects || []);
   } catch (e) { if (e.status === 401) state.connected = false; throw e; } finally { state.loaded = true; }
 });
-const current = () => state.projects.find((p) => p.repo === state.sel);
+const current = () => state.projects.find((p) => p.id === state.sel);
 
 // Edits. Each one shows right away and is undone if GitHub doesn't accept it (see changes.js).
-const one = (repo, fn) => (list) => list.map((p) => p.repo === repo ? fn(p) : p);
+const one = (id, fn) => (list) => list.map((p) => p.id === id ? fn(p) : p);
 function change(p, fields, what) {
   changes.run({
-    repos: [p.repo], what, apply: one(p.repo, (x) => ({ ...x, ...fields })),
-    send: () => api('PATCH', 'projects', { repo: p.repo, ...fields }),
-    settle: (list, r) => one(p.repo, (x) => ({ ...x, ...r.fields }))(list),
+    keys: [p.id], what, apply: one(p.id, (x) => ({ ...x, ...fields })),
+    send: () => api('PATCH', 'projects', { id: p.id, ...fields }),
+    settle: (list, r) => one(p.id, (x) => ({ ...x, ...r.fields }))(list),
   });
 }
 const count = (parts, kind, open, closed) => parts.map((x) => x.kind === kind ? { ...x, open: x.open + open, closed: x.closed + closed } : x);
 function tick(p, issue, done) {
-  const apply = one(p.repo, (x) => x.issues.some((i) => i.number === issue.number && i.done !== done)
+  const apply = one(p.id, (x) => x.issues.some((i) => i.number === issue.number && i.done !== done)
     ? { ...x, issues: x.issues.map((i) => i.number === issue.number ? { ...i, done } : i), parts: count(x.parts, issue.kind, done ? -1 : 1, done ? 1 : -1) } : x);
   changes.run({
-    repos: [p.repo], issue: issue.number, what: `${done ? 'close' : 'reopen'} “${issue.title}”`, apply,
-    send: () => api('PATCH', 'issues', { repo: p.repo, number: issue.number, done }),
-    settle: (list, r) => r.project ? one(p.repo, () => r.project)(list) : apply(list),
+    keys: [p.id], issue: issue.number, what: `${done ? 'close' : 'reopen'} “${issue.title}”`, apply,
+    send: () => api('PATCH', 'issues', { id: p.id, number: issue.number, done }),
+    settle: (list, r) => r.project ? one(p.id, () => r.project)(list) : apply(list),
   });
 }
 let made = 0;
 function create(p, title, kind) {
-  const add = (issue) => one(p.repo, (x) => {
+  const add = (issue) => one(p.id, (x) => {
     const parts = x.parts.some((y) => y.kind === kind) ? x.parts : [...x.parts, { kind, open: 0, closed: 0 }];
     return { ...x, kinds: parts.map((y) => y.kind), parts: count(parts, kind, 1, 0), issues: [...x.issues, issue] };
   });
   const temporary = { number: `new${++made}`, title, kind, done: false, unsaved: true };
   changes.run({
-    repos: [p.repo], what: `create “${title}”`, apply: add(temporary),
-    send: () => api('POST', 'issues', { repo: p.repo, title, kind }),
-    settle: (list, r) => r.project ? one(p.repo, () => r.project)(list) : add(r.issue)(list),
+    keys: [p.id], what: `create “${title}”`, apply: add(temporary),
+    send: () => api('POST', 'issues', { id: p.id, title, kind }),
+    settle: (list, r) => r.project ? one(p.id, () => r.project)(list) : add(r.issue)(list),
   });
 }
 function renameGroup(from, typed) {
   const to = typed.replace(/[,\s]+/g, ' ').trim();
   if (!to || to === from) return;
   const other = state.projects.find((p) => p.area !== from && p.area.toLowerCase() === to.toLowerCase())?.area, name = other || to;
-  const inside = state.projects.filter((p) => p.area === from).map((p) => p.repo);
-  const move = (area) => (list) => list.map((p) => inside.includes(p.repo) ? { ...p, area } : p);
+  const inside = state.projects.filter((p) => p.area === from).map((p) => p.id);
+  const move = (area) => (list) => list.map((p) => inside.includes(p.id) ? { ...p, area } : p);
   state.group = name;
   changes.run({
-    repos: inside, all: true, what: `rename the group ${from} to ${name}`, apply: move(name),
+    keys: inside, all: true, what: `rename the group ${from} to ${name}`, apply: move(name),
     send: () => api('PATCH', 'groups', { group: from, name }), settle: (list, r) => move(r.name)(list),
     failed: () => { if (state.group === name) state.group = from; refresh(); }, // some projects may already have moved
   });
@@ -96,11 +96,11 @@ function renameGroup(from, typed) {
 function moveProject(p, typed) {
   const to = typed.replace(/[,\s]+/g, ' ').trim();
   if (!to || to === p.area) return render();
-  const area = state.projects.find((x) => x.repo !== p.repo && x.area.toLowerCase() === to.toLowerCase())?.area || to;
+  const area = state.projects.find((x) => x.id !== p.id && x.area.toLowerCase() === to.toLowerCase())?.area || to;
   change(p, { area }, `move ${p.name} to ${area}`);
 }
 function removeProject(p) {
-  changes.run({ repos: [p.repo], what: `remove ${p.name} from the map`, apply: (list) => list.filter((x) => x.repo !== p.repo), send: () => api('DELETE', 'projects', { repo: p.repo }) });
+  changes.run({ keys: [p.id], what: `remove ${p.name} from the map`, apply: (list) => list.filter((x) => x.id !== p.id), send: () => api('DELETE', 'projects', { id: p.id }) });
 }
 const SAVING = { saving: 'Saving…', saved: 'Saved', failed: 'Not saved' };
 const badge = (status) => status && h('span', { className: 'badge ' + status }, SAVING[status]);
@@ -112,6 +112,7 @@ const open = (p) => p.issues.filter((i) => !i.done);
 const next = (p) => open(p).find((i) => i.number === p.next) || open(p)[0];
 function summary(p) {
   if (p.error) return "Can't read issues";
+  if (!p.repo) return p.status === 'moving' ? 'No repo yet' : STATUS[p.status];
   const n = next(p), what = n ? n.title : p.parts.some(total) ? 'All issues closed' : 'No issues yet';
   return p.status === 'resting' ? 'Resting' : p.status === 'waiting' ? 'Waiting: ' + what : what;
 }
@@ -139,7 +140,7 @@ function layout() {
   for (const g of groups) { const s = load[1] < load[-1] ? 1 : -1; sides[s].push(g); load[s] += g.items.length; }
   const out = { areas: [], nodes: [], twigs: [], top: -60, bottom: 60 };
   for (const side of [-1, 1]) {
-    const room = (p) => p.repo === state.sel ? Math.max(ROOM, p.parts.length * TWIG + 16) : ROOM;
+    const room = (p) => p.id === state.sel ? Math.max(ROOM, p.parts.length * TWIG + 16) : ROOM;
     const height = sides[side].reduce((n, g) => n + g.items.reduce((m, p) => m + room(p), 0), 0) + GAP * Math.max(0, sides[side].length - 1);
     let y = -height / 2;
     out.top = Math.min(out.top, y); out.bottom = Math.max(out.bottom, -y);
@@ -148,7 +149,7 @@ function layout() {
       for (const p of g.items) {
         const cy = y + room(p) / 2;
         out.nodes.push({ p, side, cy });
-        if (p.repo === state.sel) p.parts.forEach((part, i) => out.twigs.push({ part, side, from: cy, cy: cy + (i - (p.parts.length - 1) / 2) * TWIG }));
+        if (p.id === state.sel) p.parts.forEach((part, i) => out.twigs.push({ part, side, from: cy, cy: cy + (i - (p.parts.length - 1) / 2) * TWIG }));
         y += room(p);
       }
       out.areas.push({ name: g.name, side, cy: (from + y) / 2 });
@@ -160,7 +161,7 @@ function layout() {
 let L = layout();
 const px = (n) => n + 'px';
 function place() {
-  const W = $('map').clientWidth, H = $('map').clientHeight, on = L.nodes.find((n) => n.p.repo === state.sel);
+  const W = $('map').clientWidth, H = $('map').clientHeight, on = L.nodes.find((n) => n.p.id === state.sel);
   const x0 = !L.nodes.some((n) => n.side < 0) ? -58 : on?.side < 0 ? -707 : -517, x1 = !L.nodes.some((n) => n.side > 0) ? 58 : on?.side > 0 ? 707 : 517;
   const k = Math.max(0.72, Math.min(1.1, (W - 48) / (x1 - x0), (H - 150) / (L.bottom - L.top))) * view.zoom;
   const cx = (x1 - x0) * k <= W || !on ? (x0 + x1) / 2 : on.side * (731 - W / 2 / k);
@@ -189,13 +190,13 @@ function drawMap() {
       onclick: () => { Object.assign(state, { group: a.name, adding: false, changing: false }); render(); $('panel').querySelector('input').select(); },
     }, a.name)),
     ...L.nodes.map(({ p, side, cy }) => h('button', {
-      type: 'button', className: `node ${p.status}${shown(p) || p === sel ? '' : ' dim'}`, 'data-k': 'node ' + p.repo, 'aria-pressed': String(p === sel),
-      'aria-label': `${p.name}, ${overall(p)} percent, ${summary(p)}`, style: { left: px(side > 0 ? 285 : -517), top: px(cy - 36) },
-      onclick: () => { Object.assign(state, { sel: p.repo, group: null, adding: false, changing: false, draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); },
-    }, h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, overall(p))),
-      h('span', { className: 'words' }, h('b', null, p.name), h('span', { className: p.error || p.status === 'waiting' ? 'wait' : '' }, summary(p))), badge(changes.status(p.repo)))),
+      type: 'button', className: `node ${p.status}${shown(p) || p === sel ? '' : ' dim'}`, 'data-k': 'node ' + p.id, 'aria-pressed': String(p === sel),
+      'aria-label': `${p.name}, ${p.repo ? overall(p) + ' percent, ' : ''}${summary(p)}`, style: { left: px(side > 0 ? 285 : -517), top: px(cy - 36) },
+      onclick: () => { Object.assign(state, { sel: p.id, group: null, adding: false, changing: false, attach: '', draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); if (!p.repo) loadRepos(); },
+    }, h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, p.repo ? overall(p) : '–')),
+      h('span', { className: 'words' }, h('b', null, p.name), h('span', { className: p.error || p.status === 'waiting' ? 'wait' : '' }, summary(p))), badge(changes.status(p.id)))),
     ...L.twigs.map((t) => h('div', { className: 'twig', style: { left: px(t.side > 0 ? 557 : -707), top: px(t.cy - 24) } },
-      h('span', null, h('span', null, KIND[t.part.kind][0]), h('span', null, Math.round(share(t.part) * 100) + '%')), h('div', { className: 'bar', style: { background: bar(t.part) } }))));
+      h('span', null, h('span', null, KIND[t.part.kind][0]), h('span', null, sel.repo ? Math.round(share(t.part) * 100) + '%' : '–')), h('div', { className: 'bar', style: { background: bar(t.part) } }))));
   place();
 }
 
@@ -221,10 +222,14 @@ function drawTop() {
   // Only touch it when it differs, so screen readers don't repeat it.
   if ($('notice').textContent !== notices.map((n) => n.textContent).join('') || !notices.length) $('notice').replaceChildren(...notices);
 }
-async function startAdding() {
-  Object.assign(state, { adding: true, group: null, changing: false, repos: null }); render();
+function startAdding() {
+  Object.assign(state, { adding: true, group: null, changing: false }); render();
+  loadRepos();
+}
+async function loadRepos() {
+  state.repos = null;
   try { state.repos = (await api('GET', 'repos')).repos; } catch (e) { state.repos = []; state.error = e.message; }
-  render();
+  soon();
 }
 function connectForm() {
   let input;
@@ -241,21 +246,32 @@ function connectForm() {
       state.changing && h('button', { type: 'button', onclick: () => { state.changing = false; render(); } }, 'Cancel')),
     h('div', { className: 'soft small' }, 'The token is saved on this computer and only sent to GitHub.'));
 }
+const repoField = (label, hint, input) => h('div', { className: 'part' },
+  h('label', { className: 'field' }, label, h('span', { className: 'soft small' }, hint, ' ', state.repos ? `${state.repos.length} ${state.repos.length === 1 ? 'repo' : 'repos'} to choose from.` : 'Loading your repos…'), input),
+  h('datalist', { id: 'repos' }, (state.repos || []).map((r) => h('option', { value: r }))),
+  h('a', { className: 'small', href: 'https://github.com/new', target: '_blank', rel: 'noreferrer' }, 'Create a repo on GitHub'));
+function attachForm(p) {
+  return h('form', { className: 'part', onsubmit: submit(() => doing('attach', async () => {
+    const { project } = await api('POST', 'projects/repo', { id: p.id, repo: state.attach });
+    changes.replace(project); state.attach = '';
+  })) },
+    repoField('Attach a GitHub repo', 'Then you can add issues and see progress.', h('input', { required: true, placeholder: 'owner/name', list: 'repos', autocomplete: 'off', value: state.attach, 'data-k': 'attach', oninput: (e) => { state.attach = e.target.value; } })),
+    h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy }, state.busy === 'attach' ? 'Attaching…' : 'Attach repo')));
+}
 function addForm() {
   const f = state.form, areas = [...new Set(state.projects.map((p) => p.area))];
   const text = (key, props) => h('input', { value: f[key], 'data-k': 'form ' + key, oninput: (e) => { f[key] = e.target.value; }, ...props });
   const main = Object.keys(KIND).find((k) => f.kinds.includes(k));
+  const name = text('name', { placeholder: f.repo.trim() ? 'Same as the repo' : '', required: !f.repo.trim(), maxLength: 80 });
   return h('form', { className: 'stack', onsubmit: submit(() => doing('add', async () => {
     const { project } = await api('POST', 'projects', f);
     changes.add(project);
-    Object.assign(state, { sel: project.repo, adding: false, filter: 'all', form: blank(), draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 });
+    Object.assign(state, { sel: project.id, adding: false, filter: 'all', form: blank(), draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 });
+    if (!project.repo) loadRepos();
   })) },
     h('h2', null, 'Add project'),
-    h('label', { className: 'field' }, 'GitHub repo', h('span', { className: 'soft small' }, state.repos ? `${state.repos.length} ${state.repos.length === 1 ? "repo" : "repos"} to choose from` : 'Loading your repos…'),
-      text('repo', { required: true, placeholder: 'owner/name', list: 'repos', autocomplete: 'off' })),
-    h('datalist', { id: 'repos' }, (state.repos || []).map((r) => h('option', { value: r }))),
-    h('div', { className: 'small' }, 'No repo yet? ', h('a', { href: 'https://github.com/new', target: '_blank', rel: 'noreferrer' }, 'Create one on GitHub'), ', then enter it here.'),
-    h('label', { className: 'field' }, 'Name', text('name', { placeholder: 'Same as the repo', maxLength: 80 })),
+    repoField('GitHub repo', 'Optional. You can attach one later.', text('repo', { placeholder: 'owner/name', list: 'repos', autocomplete: 'off', oninput: (e) => { f.repo = e.target.value; name.required = !f.repo.trim(); name.placeholder = f.repo.trim() ? 'Same as the repo' : ''; } })),
+    h('label', { className: 'field' }, 'Name', name),
     h('label', { className: 'field' }, 'Group on the map', text('area', { required: true, placeholder: 'Such as House or Workshop', list: 'areas', autocomplete: 'off', maxLength: 40 })),
     h('datalist', { id: 'areas' }, areas.map((a) => h('option', { value: a }))),
     h('fieldset', null, h('legend', null, 'What does it involve?'), Object.entries(KIND).map(([id, [label, color]]) => h('label', { className: 'check' },
@@ -274,7 +290,7 @@ function groupForm(name) {
       h('label', { className: 'field' }, 'Name', input = h('input', { required: true, maxLength: 40, value: name, autocomplete: 'off', 'data-k': 'group name' })),
       h('div', { className: 'group' }, h('button', { className: 'main' }, 'Rename'), h('button', { type: 'button', onclick: close }, 'Close'))),
     h('div', { className: 'part' }, h('h3', null, 'Projects in this group'), h('div', { className: 'soft small' }, 'To move one, type another group. A new name makes a new group.')),
-    inside.map((p) => h('label', { className: 'field' }, p.name, h('input', { value: p.area, list: 'groups', maxLength: 40, autocomplete: 'off', 'data-k': 'move ' + p.repo, 
+    inside.map((p) => h('label', { className: 'field' }, p.name, h('input', { value: p.area, list: 'groups', maxLength: 40, autocomplete: 'off', 'data-k': 'move ' + p.id, 
       onblur: (e) => { if (!drawing) moveProject(p, e.target.value); }, onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } }))),
     h('datalist', { id: 'groups' }, [...new Set(state.projects.map((p) => p.area))].map((a) => h('option', { value: a }))));
 }
@@ -285,12 +301,13 @@ function details(p) {
       onchange: (e) => tick(p, i, e.target.checked) }),
     h('span', null, h('label', { htmlFor: 'i' + i.number }, i.title), ' ', i.unsaved ? h('span', { className: 'soft' }, 'Saving…') : h('a', { href: i.url, target: '_blank', rel: 'noreferrer' }, '#' + i.number)));
   return h('div', { className: 'stack' },
-    h('div', null, h('h2', null, p.name), p.url ? h('a', { href: p.url, target: '_blank', rel: 'noreferrer' }, p.repo) : p.repo, h('div', { className: 'soft' }, ago(p.touched), ' ', badge(changes.status(p.repo)))),
+    h('div', null, h('h2', null, p.name), p.url ? h('a', { href: p.url, target: '_blank', rel: 'noreferrer' }, p.repo) : p.repo || 'No repo yet', h('div', { className: 'soft' }, ago(p.touched), ' ', badge(changes.status(p.id)))),
     p.error && h('div', { className: 'words' }, h('span', { className: 'wait', style: { display: 'block' } }, p.error)),
     h('div', { className: 'group', role: 'group', 'aria-label': 'Status' }, Object.entries(STATUS).map(([id, label]) => h('button', { type: 'button', 'data-k': 'status ' + id, 'aria-pressed': String(p.status === id), onclick: () => { if (p.status !== id) change(p, { status: id }, `set ${p.name} to ${label}`); } }, label))),
     n && !n.unsaved && h('label', { className: 'field' }, p.status === 'waiting' ? 'Waiting for' : 'Next step',
       h('select', { 'data-k': 'next', onchange: (e) => change(p, { next: Number(e.target.value) }, `change the next step for ${p.name}`) }, open(p).filter((i) => !i.unsaved).map((i) => h('option', { value: i.number, selected: i === n }, i.title)))),
-    p.parts.map((part) => {
+    !p.repo && attachForm(p),
+    p.repo && p.parts.map((part) => {
       const mine = p.issues.filter((i) => i.kind === part.kind), todo = mine.filter((i) => !i.done).slice(0, LISTED), done = mine.filter((i) => i.done).sort((a, b) => b.number - a.number).slice(0, 3);
       const more = part.open - todo.length;
       return h('section', { className: 'part' }, h('h3', null, h('span', null, KIND[part.kind][0]), h('span', null, total(part) ? `${part.closed} of ${total(part)} closed` : 'No issues yet')),
@@ -302,7 +319,7 @@ function details(p) {
       h('select', { 'aria-label': 'Part for the new issue', 'data-k': 'draftKind', onchange: (e) => { state.draftKind = e.target.value; } }, Object.entries(KIND).map(([id, [label]]) => h('option', { value: id, selected: id === kind }, label))),
       h('button', null, 'Create on GitHub')),
     h('div', { className: 'foot small' }, h('button', { type: 'button', className: 'plain', onclick: () => {
-      if (confirm(`Remove ${p.name} from the map? Its repo and issues stay on GitHub.`)) removeProject(p);
+      if (confirm(`Remove ${p.name} from the map?${p.repo ? ' Its repo and issues stay on GitHub.' : ''}`)) removeProject(p);
     } }, 'Remove from map'), disconnect()));
 }
 const disconnect = () => h('button', { type: 'button', className: 'plain', onclick: () => {
@@ -332,7 +349,7 @@ function soon() {
 addEventListener('beforeunload', (e) => { if (changes.pending()) e.preventDefault(); });
 function render() {
   state.projects = changes.projects();
-  if (!current()) state.sel = state.projects[0]?.repo || null;
+  if (!current()) state.sel = state.projects[0]?.id ?? null;
   const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' || key === 'group name' || key?.startsWith('move ') ? was.value : null;
   drawing = true;
   try { drawTop(); drawMap(); drawPanel(); } finally { drawing = false; }
@@ -349,4 +366,4 @@ $('in').onclick = () => { view.zoom = Math.min(2, view.zoom * 1.2); place(); };
 $('out').onclick = () => { view.zoom = Math.max(0.5, view.zoom / 1.2); place(); };
 $('center').onclick = () => { Object.assign(view, { zoom: 1, dx: 0, dy: 0 }); place(); };
 new ResizeObserver(place).observe($('map'));
-refresh().then(() => setTimeout(() => $("world").classList.remove("held"), 50)); // no slide-in on load
+refresh().then(() => { if (current() && !current().repo) loadRepos(); setTimeout(() => $("world").classList.remove("held"), 50); }); // no slide-in on load

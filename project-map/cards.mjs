@@ -25,14 +25,14 @@ const setLine = (body, key, value) => {
 function read(issue) {
   const body = issue.body || '', labels = issue.labels.map((l) => l.name ?? l);
   const name = line(body, 'Repo').match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i)?.[1];
-  if (!name || issue.pull_request) return null;
+  if (!/^Repo:/im.test(body) || issue.pull_request) return null; // not a project
   const parts = line(body, 'Parts').toLowerCase().split(/[\s,]+/);
   const kinds = [...new Set(parts)].filter((k) => Object.hasOwn(KINDS, k));
   const status = labelled(labels, 'status')?.toLowerCase();
   return {
     number: issue.number, body, labels,
     project: {
-      repo: name, name: issue.title, area: labelled(labels, 'group') || DEFAULT_GROUP, kinds: kinds.length ? kinds : ['code'],
+      id: issue.number, repo: name || null, name: issue.title, area: labelled(labels, 'group') || DEFAULT_GROUP, kinds: kinds.length ? kinds : ['code'],
       status: STATUSES.includes(status) ? status : 'moving', next: Number(line(body, 'Next step').match(/(?:#|\/issues\/)(\d+)$/)?.[1]) || null,
     },
   };
@@ -41,7 +41,7 @@ function write(project, body = `\n${NOTE}`, labels = []) {
   const next = project.next ? `${project.repo}#${project.next}` : 'not chosen';
   let text = setLine(body, 'Next step', next);
   text = setLine(text, 'Parts', project.kinds.map((k) => NAMES[k]).join(', '));
-  text = setLine(text, 'Repo', `https://github.com/${project.repo}`);
+  text = setLine(text, 'Repo', project.repo ? `https://github.com/${project.repo}` : 'not attached yet');
   const others = labels.filter((l) => !/^(group|status):/i.test(l));
   return { title: project.name, body: text, labels: [`group: ${project.area}`, `status: ${project.status}`, ...others] };
 }
@@ -55,6 +55,8 @@ let queue = Promise.resolve();
 const inTurn = (fn) => { const run = queue.then(fn); queue = run.catch(() => {}); return run; };
 const list = () => cards.map((c) => c.project);
 
+const hasRepo = (list, name) => !!name && list.some((c) => c.project.repo && same(c.project.repo, name));
+
 async function load(token, login) {
   const name = `${login}/${DATA_REPO}`;
   const info = await call(token, 'GET', `/repos/${name}`).catch((e) => {
@@ -66,7 +68,7 @@ async function load(token, login) {
   const found = [];
   for (let page = 1; ; page++) {
     const batch = await call(token, 'GET', `/repos/${name}/issues?state=open&sort=created&direction=asc&per_page=100&page=${page}`);
-    for (const card of batch.map(read)) if (card && !found.some((c) => same(c.project.repo, card.project.repo))) found.push(card);
+    for (const card of batch.map(read)) if (card && !hasRepo(found, card.project.repo)) found.push(card);
     if (batch.length < 100) break;
   }
   repo = name; cards = found;
@@ -76,8 +78,8 @@ const ready = async (token, login) => { if (!cards) await load(token, login); };
 export const readCards = (token, login) => inTurn(async () => { await load(token, login); return list(); });
 export const knownProjects = (token, login) => inTurn(async () => { await ready(token, login); return list(); });
 
-const cardFor = (name) => {
-  const card = cards.find((c) => same(c.project.repo, String(name)));
+const cardFor = (id) => {
+  const card = cards.find((c) => c.number === id);
   if (!card) throw new GitHubError("That project isn't on the map any more. Refresh to see the current ones.", 400);
   return card;
 };
@@ -91,19 +93,20 @@ async function update(token, card, fields) {
 
 export const addCard = (token, login, project) => inTurn(async () => {
   await ready(token, login);
-  if (cards.some((c) => same(c.project.repo, project.repo))) throw new GitHubError('That repo is already on the map.', 400);
+  if (hasRepo(cards, project.repo)) throw new GitHubError('That repo is already on the map.', 400);
   const card = await send(token, 'POST', `/repos/${repo}/issues`, write({ ...project, area: groupName(cards, project.area) }));
   cards.push(card);
   return card.project;
 });
-export const changeCard = (token, login, name, fields) => inTurn(async () => {
+export const changeCard = (token, login, id, fields) => inTurn(async () => {
   await ready(token, login);
-  const card = cardFor(name);
+  const card = cardFor(id);
+  if (fields.repo && hasRepo(cards.filter((c) => c !== card), fields.repo)) throw new GitHubError('That repo is already on the map.', 400);
   return update(token, card, fields.area ? { ...fields, area: groupName(cards.filter((c) => c !== card), fields.area) } : fields);
 });
-export const removeCard = (token, login, name) => inTurn(async () => {
+export const removeCard = (token, login, id) => inTurn(async () => {
   await ready(token, login);
-  const card = cardFor(name);
+  const card = cardFor(id);
   await call(token, 'PATCH', `/repos/${repo}/issues/${card.number}`, { state: 'closed', state_reason: 'not_planned' });
   cards.splice(cards.indexOf(card), 1);
 });

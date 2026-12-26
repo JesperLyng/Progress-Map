@@ -75,8 +75,10 @@ function shape(project, repo) {
   };
 }
 
-export async function readProjects(token, projects) {
-  const out = [];
+const empty = (p, error) => ({ url: null, touched: null, parts: p.kinds.map((kind) => ({ kind, open: 0, closed: 0 })), issues: [], error });
+
+export async function readProjects(token, all) {
+  const read = new Map(), projects = all.filter((p) => p.repo);
   for (let at = 0; at < projects.length; at += BATCH) {
     const group = projects.slice(at, at + BATCH), variables = {};
     group.forEach((p, i) => { [variables[`o${i}`], variables[`n${i}`]] = p.repo.split('/'); });
@@ -85,10 +87,10 @@ export async function readProjects(token, projects) {
     if (!data) throw new GitHubError(`GitHub answered with an error: ${errors?.[0]?.message || 'no data'}`);
     group.forEach((p, i) => {
       const repo = data[`r${i}`];
-      out.push({ ...p, ...(repo ? shape(p, repo) : { url: null, touched: null, parts: p.kinds.map((kind) => ({ kind, open: 0, closed: 0 })), issues: [], error: "GitHub can't find this repo, or your token doesn't include it." }) });
+      read.set(p, repo ? shape(p, repo) : empty(p, "GitHub can't find this repo, or your token doesn't include it."));
     });
   }
-  return out;
+  return all.map((p) => ({ ...p, ...(read.get(p) || empty(p, null)) }));
 }
 
 // GitHub answers 422 when the label is already there, which is fine.

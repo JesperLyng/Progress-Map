@@ -1,6 +1,6 @@
 # Progress Map
 
-A mind map of your projects. Each project is a GitHub repo and its progress comes from the issues in it.
+A mind map of your projects. A project's progress comes from the issues in its GitHub repo. You can add a project without a repo and attach one later.
 
 ## Start
 
@@ -22,7 +22,7 @@ You can edit these on GitHub, then press Refresh:
 
 - **Title:** the project's name.
 - **Labels:** `group: House` sets the group. `status: moving`, `status: waiting` or `status: resting` sets the status.
-- **`Repo`, `Parts` and `Next step` lines:** the repo, what the project involves (main part first), and the chosen issue, such as `you/recipe-box#12`. Other text is left alone.
+- **`Repo`, `Parts` and `Next step` lines:** the repo, what the project involves (main part first), and the chosen issue, such as `you/recipe-box#12`. Other text is left alone. `Repo: not attached yet` means the project has no repo so far.
 - **Closing the issue** takes the project off the map. Reopening it brings it back.
 
 ## Parts

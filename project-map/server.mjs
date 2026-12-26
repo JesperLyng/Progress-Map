@@ -16,10 +16,14 @@ const need = (ok, message) => { if (!ok) throw new GitHubError(message, 400); };
 const text = (v, max) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const groupText = (v) => text(typeof v === 'string' ? v.replace(/[,\s]+/g, ' ') : v, 40); // GitHub labels can't hold commas
 const isRepo = (v) => /^[\w.-]+\/[\w.-]+$/.test(v);
-const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+function repoText(v) {
+  const repo = text(v, 200).replace(/^https:\/\/github\.com\//i, '').replace(/(\.git)?\/?$/, '');
+  need(!repo || isRepo(repo), 'Enter the repo as owner/name.');
+  return repo;
+}
 const me = async () => login ??= await whoAmI(token);
-async function find(repo) {
-  const project = (await knownProjects(token, await me())).find((p) => same(p.repo, String(repo)));
+async function find(id) {
+  const project = (await knownProjects(token, await me())).find((p) => p.id === id);
   need(project, "That project isn't on the map any more. Refresh to see the current ones.");
   return project;
 }
@@ -52,29 +56,37 @@ const routes = {
   },
   'DELETE /api/token': async () => { await forgetToken(); forgetCards(); token = login = null; return {}; },
   'GET /api/repos': async () => {
-    const used = (await knownProjects(token, await me())).map((p) => p.repo.toLowerCase());
+    const used = (await knownProjects(token, await me())).map((p) => p.repo?.toLowerCase());
     return { repos: (await listRepos(token)).filter((r) => !used.includes(r.toLowerCase()) && !isDataRepo(r)) };
   },
   'POST /api/projects': async (b) => {
-    const repo = text(b.repo, 200).replace(/^https:\/\/github\.com\//i, '').replace(/(\.git)?\/?$/, '');
-    need(isRepo(repo), 'Enter the repo as owner/name.');
+    const repo = repoText(b.repo) || null, name = text(b.name, 80) || repo?.split('/')[1];
+    need(name, 'Give the project a name.');
     const kinds = Object.keys(KINDS).filter((k) => b.kinds?.includes(k));
     need(kinds.length, 'Choose at least one part.');
-    const project = { repo, name: text(b.name, 80) || repo.split('/')[1], area: groupText(b.area) || DEFAULT_GROUP, kinds, status: 'moving', next: null };
+    const project = { repo, name, area: groupText(b.area) || DEFAULT_GROUP, kinds, status: 'moving', next: null };
     const read = await live(project);
-    need(read.url, read.error);
+    need(!repo || read.url, read.error);
     return { project: { ...read, ...await addCard(token, await me(), project) } };
   },
+  'POST /api/projects/repo': async (b) => {
+    const project = await find(b.id), repo = repoText(b.repo);
+    need(repo, 'Enter the repo as owner/name.');
+    need(!project.repo, 'This project already has a repo.');
+    const read = await live({ ...project, repo });
+    need(read.url, read.error);
+    return { project: { ...read, ...await changeCard(token, login, project.id, { repo }) } };
+  },
   'PATCH /api/projects': async (b) => {
-    const project = await find(b.repo), fields = {};
+    const project = await find(b.id), fields = {};
     if (STATUSES.includes(b.status)) fields.status = b.status;
     if (Number.isInteger(b.next)) fields.next = b.next;
     if (b.area !== undefined) { fields.area = groupText(b.area); need(fields.area, 'Give the group a name.'); }
     need(Object.keys(fields).length, 'There is nothing to change.');
-    return { fields: await changeCard(token, login, project.repo, fields) };
+    return { fields: await changeCard(token, login, project.id, fields) };
   },
   'DELETE /api/projects': async (b) => {
-    await removeCard(token, await me(), b.repo);
+    await removeCard(token, await me(), b.id);
     return {};
   },
   'PATCH /api/groups': async (b) => {
@@ -83,18 +95,20 @@ const routes = {
     return { name: await renameGroup(token, await me(), b.group, name) };
   },
   'POST /api/issues': async (b) => {
-    let project = await find(b.repo);
+    let project = await find(b.id);
+    need(project.repo, 'Attach a repo before creating issues.');
     const title = text(b.title, 256);
     need(title, 'Give the issue a title.');
     need(Object.hasOwn(KINDS, b.kind), 'Choose a part for the issue.');
     if (!project.kinds.includes(b.kind)) {
-      project = await changeCard(token, login, project.repo, { kinds: [...project.kinds, b.kind] });
+      project = await changeCard(token, login, project.id, { kinds: [...project.kinds, b.kind] });
     }
     const issue = await createIssue(token, project, title, b.kind);
     return after(project, issue, b.kind, false);
   },
   'PATCH /api/issues': async (b) => {
-    const project = await find(b.repo);
+    const project = await find(b.id);
+    need(project.repo, 'This project has no repo yet.');
     need(Number.isInteger(b.number) && b.number > 0 && typeof b.done === 'boolean', 'That issue number is not valid.');
     const issue = await setIssueDone(token, project.repo, b.number, b.done);
     const names = (issue.labels || []).map((l) => (l.name || l).toLowerCase());

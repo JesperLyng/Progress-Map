@@ -5,7 +5,7 @@ import { createChanges } from './public/changes.js';
 const later = () => { let done, fail; const promise = new Promise((a, b) => { done = a; fail = b; }); return { promise, done, fail }; };
 const tidy = () => new Promise((r) => setImmediate(r));
 const setup = () => { const c = createChanges(() => {}); c.reset([{ repo: 'a', n: 0, s: '' }, { repo: 'b', n: 0, s: '' }]); return c; };
-const set = (repo, fields, send) => ({ repos: [repo], what: 'x', apply: (l) => l.map((p) => p.repo === repo ? { ...p, ...fields } : p), send });
+const set = (repo, fields, send) => ({ keys: [repo], what: 'x', apply: (l) => l.map((p) => p.repo === repo ? { ...p, ...fields } : p), send });
 const a = (c) => c.projects().find((p) => p.repo === 'a');
 
 test('an edit shows at once, then counts as saved', async (t) => {
