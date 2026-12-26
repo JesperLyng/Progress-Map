@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { KINDS, GitHubError, whoAmI, listRepos, readProjects, createIssue, setDescription, setIssueDone, withIssue } from './github.mjs';
-import { addProject, changeProject, DEFAULT_GROUP, descriptionsInMap, forgetMap, groupPositions, isDataRepo, keepDescriptionsIn, knownProjects, placeGroups, readMap, removeProject, renameGroup } from './map.mjs';
+import { addProject, changeProject, DEFAULT_GROUP, descriptionsInMap, forgetMap, groupPositions, isDataRepo, keepDescriptionsIn, knownProjects, moveOnMap, placeAutomatically, projectPositions, readMap, removeProject, renameGroup } from './map.mjs';
 import { forgetToken, loadToken, saveToken } from './store.mjs';
 
 const PORT = Number(process.env.PORT) || 4780;
@@ -21,6 +21,12 @@ function repoText(v) {
   const repo = text(v, 200).replace(/^https:\/\/github\.com\//i, '').replace(/(\.git)?\/?$/, '');
   need(!repo || isRepo(repo), 'Enter the repo as owner/name.');
   return repo;
+}
+const isPlace = (at) => Array.isArray(at) && at.length === 2 && at.every((n) => Number.isInteger(n) && Math.abs(n) <= 40000);
+function pinsFrom(v) {
+  const ok = (o, key) => !!o && typeof o === 'object' && Object.entries(o).length <= 1000 && Object.entries(o).every(([k, at]) => key(k) && isPlace(at));
+  need(ok(v?.groups, (k) => k && k === groupText(k)) && ok(v.projects, (k) => /^\d+$/.test(k)), 'Those positions are not valid.');
+  return { groups: v.groups, projects: v.projects };
 }
 const me = async () => login ??= await whoAmI(token);
 async function find(id) {
@@ -51,7 +57,7 @@ const routes = {
       if (e.status === 409) return { connected: true, login, projects: [], problem: e.message }; // the data repo needs attention
       throw e;
     }
-    return { connected: true, login, settings: { descriptions: descriptionsInMap() ? 'map' : 'repo', positions: groupPositions() }, projects: await readProjects(token, projects, descriptionsInMap()), fetchedAt: new Date().toISOString() };
+    return { connected: true, login, settings: { descriptions: descriptionsInMap() ? 'map' : 'repo', positions: groupPositions(), offsets: projectPositions() }, projects: await readProjects(token, projects, descriptionsInMap()), fetchedAt: new Date().toISOString() };
   },
   'POST /api/token': async (b) => {
     const candidate = text(b.token, 500);
@@ -109,9 +115,11 @@ const routes = {
       const note = await saveDescription(project, shown.description);
       if (note !== project.note) fields.note = note;
     }
+    if (b.at) need(isPlace(b.at), 'Those positions are not valid.');
+    const pins = b.at && pinsFrom(b.pins);
     const changed = Object.keys(fields).length;
     need(changed || b.description !== undefined, 'There is nothing to change.');
-    return { fields: { ...(changed && await changeProject(token, login, project.id, fields)), ...shown } };
+    return { fields: { ...(changed && await changeProject(token, login, project.id, fields, b.at, pins)), ...shown } };
   },
   'DELETE /api/projects': async (b) => {
     await removeProject(token, await me(), b.id);
@@ -123,11 +131,11 @@ const routes = {
     return {};
   },
   'PATCH /api/positions': async (b) => {
-    const all = Object.entries(b.positions && typeof b.positions === 'object' ? b.positions : { '': null });
-    need(all.length <= 200 && all.every(([name, at]) => name && name === groupText(name) && Array.isArray(at) && at.length === 2 && at.every((n) => Number.isInteger(n) && Math.abs(n) <= 20000)), 'Those positions are not valid.');
-    await placeGroups(token, await me(), Object.fromEntries(all), groupText(b.moved));
+    need((Number.isInteger(b.project) || (b.group && b.group === groupText(b.group))) && isPlace(b.at), 'Those positions are not valid.');
+    await moveOnMap(token, await me(), { group: b.group, project: b.project, at: b.at, pins: pinsFrom(b.pins) });
     return {};
   },
+  'DELETE /api/positions': async () => { await placeAutomatically(token, await me()); return {}; },
   'PATCH /api/groups': async (b) => {
     const name = groupText(b.name);
     need(name, 'Give the group a name.');

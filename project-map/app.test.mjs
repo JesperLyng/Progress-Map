@@ -248,23 +248,39 @@ test('descriptions can be kept in the map instead, from then on', async () => {
   await api('PATCH', 'projects', { id, description: 'Back on the repo' });
   assert.deepEqual([gh.about['you/mapped'], (await get(id)).description], ['Back on the repo', 'Back on the repo']);
 });
-test('groups stay where they are dragged, and keep their place when renamed', async () => {
-  const at = async () => (await api('GET', 'map')).settings.positions;
-  const area = (await api('GET', 'map')).projects[0].area;
-  assert.equal((await api('PATCH', 'positions', { positions: { [area]: [200, -120], House: [-160, 0], Gone: [1, 1] }, moved: 'House' })).status, 200);
-  assert.equal(gh.log.at(-1)[2].message, 'Move the group House');
+test('groups and projects stay where they are dragged', async () => {
+  const settings = async () => (await api('GET', 'map')).settings, none = { groups: {}, projects: {} };
+  const { projects } = await api('GET', 'map'), area = projects[0].area, inHouse = projects.filter((p) => p.area === 'House'), [a, b] = inHouse, last = () => gh.log.at(-1)[2].message;
+  assert.notEqual(area, 'House');
+  assert.equal((await api('PATCH', 'positions', { group: area, at: [200, -120], pins: { groups: { [area]: [1, 1], House: [-160, 0], Gone: [1, 1] }, projects: {} } })).status, 200);
+  assert.equal(last(), 'Move the group ' + area);
   assert.match(gh.files[FILE], /"position": \[200, -120\]/);
+  const at = Object.fromEntries(inHouse.map((p, i) => [p.id, [-223, i * 92]]));
+  await api('PATCH', 'positions', { project: a.id, at: [40, 80], pins: { groups: { House: [9, 9] }, projects: { ...at, 999: [1, 1] } } }); // pins never replace a place
+  assert.equal(last(), 'Move ' + a.name);
   await stop(); await start();
-  assert.deepEqual(await at(), { [area]: [200, -120], House: [-160, 0] });
+  assert.deepEqual((({ positions, offsets }) => [positions, offsets])(await settings()), [{ [area]: [200, -120], House: [-160, 0] }, { ...at, [a.id]: [40, 80] }]);
+
   await api('PATCH', 'settings', { descriptions: 'map' }); // other settings leave them alone
-  await api('PATCH', 'groups', { group: area, name: 'Moved group' });
-  assert.deepEqual(await at(), { House: [-160, 0], 'Moved group': [200, -120] });
-  for (const bad of [null, { A: [1] }, { A: [1.5, 2] }, { A: [1, 99999] }, { 'A\nRepo: x/y': [1, 2] }]) assert.equal((await api('PATCH', 'positions', { positions: bad })).status, 400);
-  await api('PATCH', 'positions', { positions: {} });
-  assert.deepEqual(await at(), {});
+  await api('PATCH', 'groups', { group: 'House', name: 'Moved group' });
+  assert.deepEqual([(await settings()).positions['Moved group'], (await settings()).offsets[a.id]], [[-160, 0], [40, 80]]);
+  // Into another group: a place of its own if one is given, otherwise none.
+  await api('PATCH', 'projects', { id: a.id, area, at: [-320, 200], pins: none });
+  assert.deepEqual([entry(a.id).group, entry(a.id).position], [area, [-320, 200]]);
+  await api('PATCH', 'projects', { id: b.id, area });
+  assert.deepEqual([entry(b.id).group, 'position' in entry(b.id)], [area, false]);
+  await api('PATCH', 'projects', { id: b.id, status: 'resting' });
+  assert.deepEqual(entry(a.id).position, [-320, 200]);
+  await api('PATCH', 'groups', { group: area, name: 'Moved group' }); // joining another group gives up the places
+  assert.equal('position' in entry(a.id), false);
+
+  const ok = { group: 'Moved group', at: [0, 0], pins: none }, writes = gh.log.length;
+  for (const bad of [{ at: [1] }, { at: [1.5, 2] }, { at: [1, 99999] }, { group: 'A\nB' }, { group: 'Nope' }, { group: undefined, project: 999 }, { pins: null }, { pins: { groups: { A: 'x' }, projects: {} } }, { pins: { groups: {}, projects: { x: [1, 1] } } }])
+    assert.equal((await api('PATCH', 'positions', { ...ok, ...bad })).status, 400, JSON.stringify(bad));
+  assert.equal(gh.log.length, writes);
+  await api('DELETE', 'positions', {});
+  assert.doesNotMatch(gh.files[FILE], /position/);
   assert.equal(saved().settings.descriptions, 'map');
-  await api('PATCH', 'settings', { descriptions: 'repo' });
-  await api('PATCH', 'groups', { group: 'Moved group', name: area });
 });
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };

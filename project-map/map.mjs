@@ -1,6 +1,7 @@
 // The map lives in one file, map.json, in a private GitHub repo. Every save is a commit there.
 //   settings: { descriptions }   groups: [{ name, position? }]
-//   projects: [{ id, name, description?, group, status, repo, parts, nextIssue }]
+//   projects: [{ id, name, description?, group, position?, status, repo, parts, nextIssue }]
+// A group's position is counted from the middle of the map, a project's from the middle of its group.
 // Anything else in the file is left alone.
 import { call, GitHubError, KINDS } from './github.mjs';
 
@@ -13,6 +14,8 @@ export const forgetMap = () => { file = null; };
 export const isDataRepo = (name) => name.split('/')[1]?.toLowerCase() === DATA_REPO.toLowerCase();
 export const descriptionsInMap = () => file?.data.settings.descriptions === 'map';
 export const groupPositions = () => Object.fromEntries((file?.data.groups || []).filter((g) => isPosition(g.position)).map((g) => [g.name, g.position.map(Math.round)]));
+
+export const projectPositions = () => Object.fromEntries((file?.data.projects || []).filter((p) => isPosition(p.position)).map((p) => [p.id, p.position.map(Math.round)]));
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -125,11 +128,13 @@ export const addProject = (token, login, project) => edit(token, login, (data) =
   data.projects.push(p);
   return [`Add ${project.name}`, toProject(p)];
 });
-export const changeProject = (token, login, id, fields) => edit(token, login, (data) => {
+// at: where the project sits in its new group, if it was placed by hand. Otherwise it gives up its place.
+export const changeProject = (token, login, id, fields, at, pins) => edit(token, login, (data) => {
   const p = pick(data, id), others = data.projects.filter((x) => x !== p), before = toProject(p).name;
   checkRepo(others, fields.repo);
   const change = fields.area ? { ...fields, area: groupName(others, fields.area) } : fields;
   put(p, change);
+  if (fields.area) { delete p.position; if (at) { p.position = at; pin(data, pins); } }
   return [describeChange(before, change), toProject(p)];
 });
 export const removeProject = (token, login, id) => edit(token, login, (data) => {
@@ -141,14 +146,28 @@ export const renameGroup = (token, login, from, to) => edit(token, login, (data)
   const inside = data.projects.filter((p) => groupOf(p) === from), others = data.projects.filter((p) => groupOf(p) !== from);
   if (!inside.length) throw new GitHubError("That group isn't on the map any more. Refresh to see the current ones.", 400);
   const name = groupName(others, to), group = data.groups.find((g) => g.name === from);
-  for (const p of inside) p.group = name;
+  const joins = others.some((p) => groupOf(p) === name);
+  for (const p of inside) { p.group = name; if (joins) delete p.position; }
   if (group && !data.groups.some((g) => g !== group && g.name === name)) group.name = name;
   return [`Rename the group ${from} to ${name}`, name];
 });
-export const placeGroups = (token, login, positions, moved) => edit(token, login, (data) => {
+// Gives everything that has no position yet the one it has on screen, so moving one thing never shifts the others.
+function pin(data, { groups, projects }) {
   tidyGroups(data);
-  for (const g of data.groups) if (Object.hasOwn(positions, g.name)) g.position = positions[g.name]; else delete g.position;
-  return [moved ? `Move the group ${moved}` : 'Place the groups automatically'];
+  for (const g of data.groups) if (!isPosition(g.position) && Object.hasOwn(groups, g.name)) g.position = groups[g.name];
+  for (const p of data.projects) if (!isPosition(p.position) && Object.hasOwn(projects, p.id)) p.position = projects[p.id];
+}
+export const moveOnMap = (token, login, { group, project, at, pins }) => edit(token, login, (data) => {
+  tidyGroups(data);
+  const moved = project ? pick(data, project) : data.groups.find((g) => g.name === group);
+  if (!moved) throw new GitHubError("That group isn't on the map any more. Refresh to see the current ones.", 400);
+  moved.position = at;
+  pin(data, pins);
+  return [project ? `Move ${toProject(moved).name}` : `Move the group ${group}`];
+});
+export const placeAutomatically = (token, login) => edit(token, login, (data) => {
+  for (const x of [...data.groups, ...data.projects]) delete x.position;
+  return ['Place everything automatically'];
 });
 export const keepDescriptionsIn = (token, login, where) => edit(token, login, (data) => {
   data.settings.descriptions = where;

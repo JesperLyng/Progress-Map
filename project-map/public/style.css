@@ -39,7 +39,7 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 #world svg{left:0;top:0;overflow:visible;fill:none;stroke-linecap:round}
 .hub{left:-58px;top:-58px;width:116px;height:116px;border-radius:50%;display:grid;place-items:center;text-align:center;background:var(--mark);font:700 22px/1.1 'Barlow Semi Condensed',Barlow,sans-serif}
 .area{width:128px;height:52px;padding:4px 8px;display:grid;place-items:center;text-align:center;border-radius:6px;background:var(--deep);color:#fff;font-weight:600;line-height:1.15;overflow:hidden;overflow-wrap:anywhere}
-.area{cursor:grab}.moving,.moving .area{cursor:grabbing}
+.area,.node{cursor:grab}.moving,.moving .area,.moving .node{cursor:grabbing}
 .area:hover{background:#0a231e}
 .area[aria-pressed=true]{background:var(--deep);border:3px solid var(--mark)}
 .node{width:232px;height:72px;padding:0 6px 0 8px;display:flex;align-items:center;gap:8px;text-align:left;border:2px solid #fff;border-radius:36px 10px 10px 36px;background:#fff}
@@ -54,6 +54,9 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 .words .one{-webkit-line-clamp:1}
 .words .wait,.note.wait{color:#a3300f;font-weight:600}
 .twig{width:190px;height:80px;padding:6px 10px 8px;border-radius:6px;background:#fff;display:flex;flex-direction:column;justify-content:space-between}
+.twig,.twig[aria-pressed=true]{background:#fff;color:inherit;text-align:left;align-items:stretch;font-weight:400}
+.twig:hover{background:#f1f6f3}
+.twig[aria-pressed=true]{box-shadow:0 0 0 4px var(--mark)}
 .twig>span{display:flex;justify-content:space-between;font-size:15px;font-weight:600;line-height:1.2}
 .note{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;font-size:14px;line-height:1.2;color:var(--soft)}
 .bar{height:8px;border-radius:4px}
@@ -68,7 +71,7 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 .check span{overflow-wrap:anywhere}
 .part{display:flex;flex-direction:column;gap:6px}
 .new{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
-.new input{grid-column:1/-1}
+.new input,.new input+button{grid-column:1/-1}
 .foot{border-top:1px solid #cbd6d1;padding-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:0 16px}
 ol{margin:0;padding-left:22px;display:grid;gap:8px}
 @media (min-width:901px){body{height:100vh}main{flex:1;min-height:0;flex-wrap:nowrap}#map{min-height:0}#panel{flex:0 0 360px;overflow-y:auto}}

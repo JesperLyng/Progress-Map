@@ -21,10 +21,10 @@ The map reads GitHub when the page loads and when you press Refresh.
 Every save is a commit, so the history of `map.json` shows what changed, and you can go back. You can edit the file on GitHub, then press Refresh. The app keeps anything in it that it doesn't know. If the file was changed elsewhere, the app makes its change to the newest version.
 
 - **`settings.descriptions`:** `repo` saves descriptions to each GitHub repo, and is the default. `map` keeps them in this file instead. The app offers to switch when the token isn't allowed to change a repo's description.
-- **`groups`:** `position` says how far right of and below the middle a group is. Until you first drag a group there are none, and the app places the groups itself.
-- **`projects`:** `parts` lists what the project involves, main part first. `repo` is `null` until you attach one. `nextIssue` is the number of the chosen issue. `description` is only there when the map keeps it.
+- **`groups`:** `position` says how far right of and below the middle a group is. Until you first drag something there are none, and the app places the groups itself.
+- **`projects`:** `position` says how far right of and below the middle of its group a project is. It's only there in groups where you've dragged a project; otherwise the projects are stacked beside the group. `parts` lists what the project involves, main part first. `repo` is `null` until you attach one. `nextIssue` is the number of the chosen issue. `description` is only there when the map keeps it.
 
-Drag a group on the map to move it with its projects. It snaps to the grid, unless you hold Shift.
+Drag a group on the map to move it with its projects, or drag a single project. They snap to the grid, unless you hold Shift.
 
 If there is no `map.json`, the map starts empty, and adding a project creates the file.
 
