@@ -23,6 +23,31 @@ function h(tag, props, ...kids) {
   return el;
 }
 
+// Asks before something is removed or lost. Resolves to true only for the button that names the action;
+// Cancel, Esc and clicking outside all mean no.
+const asking = () => !!document.querySelector('dialog[open]');
+function ask({ title, text, yes, danger = false }) {
+  if (asking()) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const was = document.activeElement, key = was?.dataset?.k;
+    // Doesn't wait for the browser's close event, which can come late.
+    const done = (sure) => {
+      if (!el.isConnected) return;
+      el.close(); el.remove();
+      // The page may have been drawn again in the meantime.
+      (was?.isConnected ? was : key && [...document.querySelectorAll('[data-k]')].find((x) => x.dataset.k === key))?.focus?.({ preventScroll: true });
+      resolve(sure);
+    };
+    const go = h('button', { type: 'button', className: danger ? 'danger' : 'main', onclick: () => done(true) }, yes);
+    const el = h('dialog', { oncancel: (e) => { e.preventDefault(); done(false); }, onclose: () => done(false) }, h('h2', { id: 'ask-title' }, title), text && h('p', { id: 'ask-text' }, text),
+      h('div', { className: 'group' }, h('button', { type: 'button', onclick: () => done(false) }, 'Cancel'), go));
+    el.setAttribute('aria-labelledby', 'ask-title'); if (text) el.setAttribute('aria-describedby', 'ask-text');
+    // Only a press that starts outside closes it, not selecting text and letting go out there.
+    el.addEventListener('pointerdown', (e) => { const b = el.getBoundingClientRect(); if (e.target === el && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) { e.preventDefault(); done(false); } });
+    document.body.append(el); el.showModal(); go.focus();
+  });
+}
+
 // Data
 async function api(method, path, data) {
   let res;
@@ -83,12 +108,12 @@ function withKinds(x, kinds) {
   for (const y of x.parts) if (!kinds.includes(y.kind)) parts[0] = { ...parts[0], open: parts[0].open + y.open, closed: parts[0].closed + y.closed };
   return { ...x, kinds: parts.map((y) => y.kind), parts, issues: x.issues.map((i) => kinds.includes(i.kind) ? i : { ...i, kind: parts[0].kind }) };
 }
-// Returns false if the user changed their mind.
-function changeKinds(p, kinds) {
+// Gives false if the user changed their mind.
+async function changeKinds(p, kinds) {
   const gone = p.parts.filter((x) => !kinds.includes(x.kind)), names = (list) => list.map((k) => KIND[k][0]).join(' and '), added = kinds.filter((k) => !p.kinds.includes(k));
   if (!gone.length && !added.length) return true;
   const n = gone.reduce((sum, x) => sum + total(x), 0), after = withKinds(p, kinds);
-  if (n && !confirm(`Remove ${names(gone.map((x) => x.kind))} from ${p.name}?\n\n${n === 1 ? 'Its issue stays' : `Its ${n} issues stay`} on GitHub, and will count as ${KIND[after.kinds[0]][0]} on the map.`)) return false;
+  if (n && !await ask({ title: `Remove ${names(gone.map((x) => x.kind))} from ${p.name}?`, text: `${n === 1 ? 'Its issue stays' : `Its ${n} issues stay`} on GitHub, and will count as ${KIND[after.kinds[0]][0]} on the map.`, yes: `Remove ${names(gone.map((x) => x.kind))}` })) return false;
   changes.run({
     keys: [p.id], what: `${gone.length ? `remove ${names(gone.map((x) => x.kind))} from` : `add ${names(added)} to`} ${p.name}`, apply: one(p.id, (x) => withKinds(x, kinds)),
     send: () => api('PATCH', 'projects', { id: p.id, kinds }), settle: (list, r) => one(p.id, (x) => r.project || { ...withKinds(x, kinds), ...r.fields })(list),
@@ -168,11 +193,11 @@ function moveProject(p, typed) {
   changes.run({ keys: [p.id, MAP], what: `move ${p.name} to ${area}`, apply: apply(area), send: () => api('PATCH', 'projects', { id: p.id, area, at, pins: savedOnly(pins) }), settle: (list, r) => apply(r.fields.area)(list) });
 }
 // Without a repo there is nothing left of it elsewhere, so then it's called deleting.
-const removal = (p) => p.idea ? { label: 'Delete idea', ask: `Delete the idea ${p.name}?${p.description ? ' Its note goes too.' : ''}`, what: `delete the idea ${p.name}` }
-  : p.repo ? { label: 'Remove from map', ask: `Remove ${p.name} from the map? Its repo and issues stay on GitHub.`, what: `remove ${p.name} from the map` }
-    : { label: 'Delete project', ask: `Delete the project ${p.name}? It has no repo to keep it in.`, what: `delete the project ${p.name}` };
-function askToRemove(p) {
-  if (!confirm(removal(p).ask)) return;
+const removal = (p) => p.idea ? { label: 'Delete idea', title: `Delete the idea ${p.name}?`, text: p.description && 'Its note goes too.', danger: true, what: `delete the idea ${p.name}` }
+  : p.repo ? { label: 'Remove from map', title: `Remove ${p.name} from the map?`, text: 'Its repo and issues stay on GitHub.', what: `remove ${p.name} from the map` }
+    : { label: 'Delete project', title: `Delete the project ${p.name}?`, text: 'It has no repo to keep it in.', danger: true, what: `delete the project ${p.name}` };
+async function askToRemove(p) {
+  if (!await ask({ ...removal(p), yes: removal(p).label })) return;
   Object.assign(state, { edit: null, sel: null, part: null, none: true }); // selecting the next one would make it easy to delete that too
   removeProject(p);
 }
@@ -520,8 +545,8 @@ function settingsForm() {
       h('div', { className: 'part' }, h('h3', null, 'Moving things on the map'),
         h('label', { className: 'check' }, h('input', { type: 'checkbox', 'data-k': 'snap', checked: state.snap, style: { accentColor: 'var(--mat)' }, onchange: (e) => setSnap(e.target.checked) }),
           h('span', null, 'Snap to the grid', h('span', { className: 'soft small hint' }, state.snap ? 'Hold Shift while dragging to place freely.' : 'Hold Shift while dragging to snap.'))),
-        placed && h('div', { className: 'group' }, h('button', { type: 'button', 'data-k': 'automatic', onclick: () => {
-          if (!confirm('Let the app place all groups and projects again? The places you chose are lost.')) return;
+        placed && h('div', { className: 'group' }, h('button', { type: 'button', 'data-k': 'automatic', onclick: async () => {
+          if (!await ask({ title: 'Place everything automatically?', text: 'The app places all groups and projects again, and the places you chose are lost.', yes: 'Place everything', danger: true })) return;
           placeAutomatically(); render(); fit(); place();
         } }, 'Place everything automatically')),
         !placed && h('div', { className: 'soft small' }, "You haven't moved anything yet, so the app places everything."))],
@@ -536,15 +561,15 @@ function settingsForm() {
     state.kind === 'github' && !state.hosted && h('div', { className: 'part' }, h('h3', null, 'Backup token'),
       h('div', null, state.savedToken ? "Saved on this computer. It's used when you're not signed in." : "None. If you add one, the map still works when you're not signed in."),
       h('div', { className: 'group' }, changeToken(state.savedToken ? 'Change token' : 'Add a token'),
-        state.savedToken && h('button', { type: 'button', 'data-k': 'drop token', onclick: () => { if (confirm('Delete the backup token from this computer?')) doing('drop', async () => { await api('DELETE', 'token', { saved: true }); state.savedToken = false; }); } }, 'Delete token'))));
+        state.savedToken && h('button', { type: 'button', 'data-k': 'drop token', onclick: async () => { if (await ask({ title: 'Delete the backup token?', text: "It's deleted from this computer, and the map only works when you're signed in.", yes: 'Delete token', danger: true })) doing('drop', async () => { await api('DELETE', 'token', { saved: true }); state.savedToken = false; }); } }, 'Delete token'))));
 }
 const changeToken = (label) => h('button', { type: 'button', 'data-k': 'change token', onclick: () => { state.changing = true; render(); $('panel').querySelector('input').focus(); } }, label);
 const leaving = () => state.session
-  ? { label: 'Sign out', ask: `Sign out of the map in this browser?${state.savedToken ? ' The backup token on this computer is used after that.' : ''} Your map is kept.` }
-  : { label: 'Disconnect', ask: 'Disconnect from GitHub? The saved token is deleted from this computer. Your map is kept.' };
-function leave() {
+  ? { label: 'Sign out', title: 'Sign out in this browser?', text: `Your map is kept.${state.savedToken ? ' After this, the app uses the backup token on this computer.' : ''}` }
+  : { label: 'Disconnect', title: 'Disconnect from GitHub?', text: 'The saved token is deleted from this computer. Your map is kept.', danger: true };
+async function leave() {
   let ok = false;
-  if (confirm(leaving().ask)) doing('leave', async () => { await api('DELETE', 'token', {}); ok = true; changes.reset([]); Object.assign(state, CLOSED, { connected: false, home: null, sel: null, none: false }); view.ready = false; }).then(() => ok && refresh());
+  if (await ask({ ...leaving(), yes: leaving().label })) doing('leave', async () => { await api('DELETE', 'token', {}); ok = true; changes.reset([]); Object.assign(state, CLOSED, { connected: false, home: null, sel: null, none: false }); view.ready = false; }).then(() => ok && refresh());
 }
 function groupForm(name) {
   let input;
@@ -573,8 +598,8 @@ function projectName(p) {
   if (!edit) return h('div', { className: 'title' }, h('h2', null, p.name),
     h('button', { type: 'button', 'data-k': 'edit', 'aria-label': `Edit ${p.name}`, onclick: () => { state.edit = { id: p.id, name: p.name, description: p.description, kinds: p.kinds }; render(); $('panel').querySelector('input').select(); } }, 'Edit'));
   const close = () => { state.edit = null; render(); $('panel').querySelector('[data-k=edit]')?.focus(); };
-  return h('form', { className: 'stack', onkeydown: (e) => { if (e.key === 'Escape') close(); }, onsubmit: submit(() => {
-    if (!changeKinds(p, edit.kinds)) return;
+  return h('form', { className: 'stack', onkeydown: (e) => { if (e.key === 'Escape') close(); }, onsubmit: submit(async () => {
+    if (!await changeKinds(p, edit.kinds)) return;
     if (!edit.kinds.includes(state.part)) state.part = null;
     // Separate changes, so one can fail without undoing the others.
     const name = edit.name.trim(), description = edit.description.trim();
@@ -760,7 +785,7 @@ for (const type of ['pointerup', 'pointercancel']) $('map').addEventListener(typ
 addEventListener('keydown', (e) => {
   const p = current();
   if (e.key !== 'Delete' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.target.closest?.('input, textarea, select')) return;
-  if (!p || drag || state.part || state.group || state.adding || state.changing || state.choosing || state.settings) return;
+  if (!p || drag || asking() || state.part || state.group || state.adding || state.changing || state.choosing || state.settings) return;
   e.preventDefault(); askToRemove(p);
 });
 // Browsers report a trackpad pinch as a wheel with Ctrl held. Ctrl with a mouse wheel works the same way.
