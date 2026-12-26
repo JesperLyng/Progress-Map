@@ -85,12 +85,12 @@ function repoQuery(i) {
 }
 
 // Issues without one of the project's other labels belong to its first part.
+function kindFrom([main, ...others], labels) {
+  const names = labels.map((l) => (l.name ?? l).toLowerCase());
+  return others.find((k) => names.includes(KINDS[k].label)) || main;
+}
 function shape(project, repo) {
-  const [main, ...others] = project.kinds;
-  const kindOf = (issue) => {
-    const names = issue.labels.nodes.map((l) => l.name.toLowerCase());
-    return others.find((k) => names.includes(KINDS[k].label)) || main;
-  };
+  const [main, ...others] = project.kinds, kindOf = (issue) => kindFrom(project.kinds, issue.labels.nodes);
   const issue = (done) => (i) => ({ number: i.number, title: i.title, url: i.url, kind: kindOf(i), done });
   const parts = others.map((k) => ({ kind: k, open: repo[`${k}Open`].totalCount, closed: repo[`${k}Closed`].totalCount }));
   const rest = (key) => Math.max(0, repo[key].totalCount - parts.reduce((n, p) => n + p[key], 0));
@@ -105,7 +105,37 @@ function shape(project, repo) {
 
 const empty = (p, error) => ({ url: null, description: p.note || '', touched: null, parts: p.kinds.map((kind) => ({ kind, open: 0, closed: 0 })), issues: [], error });
 
-export async function readProjects(token, all) {
+// Projects without a repo have their issues in the map's own repo, each with a label such as "project-12: Tree house".
+// Only the number counts, so a project can be renamed. GitHub allows 50 characters.
+const projectLabel = ({ id, name }) => `project-${id}: ${name.replace(/\s+/g, ' ')}`.slice(0, 50).trim();
+const labelledFor = (issue) => { for (const l of issue.labels) { const id = /^project-(\d+)(?::|$)/i.exec(l.name)?.[1]; if (id) return Number(id); } return null; };
+async function readShared({ token, home }, projects) {
+  let list = [], error = null;
+  // Trouble here is only about these projects, so the rest of the map still shows.
+  try { list = await pages(token, `/repos/${home}/issues?state=all`); } catch (e) {
+    if (e.status === 410) error = `Issues are turned off in ${home}, where projects without their own repo keep them. Turn them on in its GitHub settings.`;
+    else if (e.status === 403) error = `The app can't use issues in ${home}, where projects without their own repo keep them. Give it read and write access to issues there.`;
+    else throw e;
+  }
+  const byProject = Map.groupBy(list.filter((i) => !i.pull_request), labelledFor);
+  return projects.map((p) => {
+    const mine = byProject.get(p.id) || [], url = `${WEB}/${home}/issues?q=${encodeURIComponent(`label:"${projectLabel(p)}"`)}`;
+    const all = mine.map((i) => ({ number: i.number, title: i.title, url: i.html_url, kind: kindFrom(p.kinds, i.labels), done: i.state === 'closed', at: i.updated_at || '' }));
+    const plain = ({ at, ...i }) => i, count = (kind, done) => all.filter((i) => i.kind === kind && i.done === done).length;
+    return {
+      url, description: p.note || '', touched: all.map((i) => i.at).sort().pop() || null, error,
+      parts: p.kinds.map((kind) => ({ kind, open: count(kind, false), closed: count(kind, true) })),
+      issues: [...all.filter((i) => !i.done).sort((a, b) => a.number - b.number).slice(0, 100), ...all.filter((i) => i.done).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 10)].map(plain),
+    };
+  });
+}
+// The label follows the project's new name. Without issues there is no label yet.
+export const renameLabel = ({ token, home }, project, name) => projectLabel(project) === projectLabel({ ...project, name }) ? null
+  : call(token, 'PATCH', `/repos/${home}/labels/${encodeURIComponent(projectLabel(project))}`, { new_name: projectLabel({ ...project, name }) });
+
+export async function readProjects(me, all) {
+  const { token } = me, shared = all.filter((p) => !p.repo && !p.idea && p.id), sharing = shared.length ? readShared(me, shared) : [];
+  Promise.resolve(sharing).catch(() => {}); // handled below, also if the other reads fail first
   const read = new Map(), projects = all.filter((p) => p.repo);
   for (let at = 0; at < projects.length; at += BATCH) {
     const group = projects.slice(at, at + BATCH), variables = {};
@@ -118,6 +148,7 @@ export async function readProjects(token, all) {
       read.set(p, repo ? shape(p, repo) : empty(p, "GitHub can't find this repo, or your sign-in or token doesn't include it."));
     });
   }
+  (await sharing).forEach((x, i) => read.set(shared[i], x));
   return all.map((p) => ({ ...p, ...(read.get(p) || empty(p, null)) }));
 }
 
@@ -125,14 +156,15 @@ export async function readProjects(token, all) {
 export const ensureLabel = (token, repo, name, color) =>
   call(token, 'POST', `/repos/${repo}/labels`, { name, color }).catch((e) => { if (e.status !== 422) throw e; });
 
-export async function createIssue(token, project, title, kind) {
-  const labels = [];
+export async function createIssue({ token, home }, project, title, kind) {
+  const labels = [], repo = project.repo || home;
+  if (!project.repo) { labels.push(projectLabel(project)); await ensureLabel(token, repo, labels[0], 'c9d6d1'); }
   if (kind !== project.kinds[0]) {
     const { label, color } = KINDS[kind];
-    await ensureLabel(token, project.repo, label, color);
+    await ensureLabel(token, repo, label, color);
     labels.push(label);
   }
-  return call(token, 'POST', `/repos/${project.repo}/issues`, { title, labels });
+  return call(token, 'POST', `/repos/${repo}/issues`, { title, labels });
 }
 
 export const setIssueDone = (token, repo, number, done) =>

@@ -237,7 +237,7 @@ test('a project can start without a repo and get one later', async () => {
   await api('POST', 'projects', { name: 'Tree house', area: 'House', kinds: ['build'] }); // a second one without a repo is fine
   const { id } = project;
   assert.equal((await api('PATCH', 'projects', { id, status: 'resting' })).fields.status, 'resting');
-  assert.equal((await api('POST', 'issues', { id, title: 'x', kind: 'build' })).status, 400);
+  assert.equal((await api('POST', 'projects/repo', { id, repo: 'you/progressmapdata' })).status, 400); // the map's own repo
   assert.equal((await api('POST', 'projects/repo', { id, repo: 'you/nope' })).status, 400);
   assert.equal((await api('POST', 'projects/repo', { id, repo })).status, 400);
   const attached = (await api('POST', 'projects/repo', { id, repo: 'you/new-idea' })).project;
@@ -245,6 +245,50 @@ test('a project can start without a repo and get one later', async () => {
   const all = (await api('GET', 'map')).projects;
   assert.deepEqual(all.filter((p) => p.name === 'Tree house').map((p) => p.repo), ['you/new-idea', null]);
   assert.equal((await api('POST', 'issues', { id, title: 'Buy rope', kind: 'build' })).status, 200);
+});
+test('a project without a repo keeps its issues in the repo of the map', async () => {
+  const home = 'you/ProgressMapData', here = gh.repos[home], find = async (id) => (await api('GET', 'map')).projects.find((p) => p.id === id);
+  const make = async (name) => (await api('POST', 'projects', { name, area: 'Boat', kinds: ['build', 'code'] })).project.id;
+  const a = await make('Mast'), b = await make('Sail'), names = (i) => i.labels.map((l) => l.name);
+  const first = (await api('POST', 'issues', { id: a, title: 'Sand it', kind: 'code' })).project;
+  assert.deepEqual([names(here.at(-1)), first.repo, part(first, 'code')], [[`project-${a}: Mast`], null, [0, 1]]);
+  const { number } = (await api('POST', 'issues', { id: a, title: 'Log the wind', kind: 'build' })).issue;
+  assert.deepEqual(names(here.at(-1)), [`project-${a}: Mast`, 'build']);
+  await api('POST', 'issues', { id: b, title: 'Sew it', kind: 'build' });
+  assert.equal((await api('PATCH', 'issues', { id: a, number, done: true })).issue.kind, 'build');
+  here.push({ ...here[0], number: 90, title: 'Not on the map', labels: [], state: 'open' }, { ...here[0], number: 91, title: 'Other number', labels: [{ name: `project-${a}0: Mast` }], state: 'open' }, { ...here[0], number: 92, title: 'A pull request', pull_request: {}, state: 'open' });
+  const mast = await find(a);
+  assert.deepEqual([part(mast, 'code'), part(mast, 'build'), mast.issues.map((i) => i.title), (await find(b)).issues.map((i) => i.title)], [[0, 1], [1, 0], ['Sand it', 'Log the wind'], ['Sew it']]);
+
+  // Renaming takes the label along, but only the number matters.
+  await api('PATCH', 'projects', { id: a, name: 'Tall mast' });
+  assert.deepEqual([names(here[0]), (await find(a)).issues.length], [[`project-${a}: Tall mast`], 2]);
+  await api('POST', 'issues', { id: a, title: 'Varnish', kind: 'build' });
+  here.at(-1).labels = [{ name: `Project-${a}` }];
+  assert.equal((await find(a)).issues.length, 3);
+
+  // Trouble with these issues doesn't stop the rest of the map.
+  for (const [status, words] of [[403, 'read and write access'], [410, 'turned off']]) {
+    gh.hidden.noIssues = status;
+    const { projects } = await api('GET', 'map');
+    assert(projects.find((p) => p.id === a).error.includes(words)); assert.equal(projects.find((p) => p.repo === repo).error, null);
+  }
+  gh.hidden.noIssues = 0;
+
+  // Attaching a repo leaves the issues behind, and the next step with them.
+  await api('PATCH', 'projects', { id: a, next: 1 });
+  gh.repos['you/mast'] = [];
+  const moved = (await api('POST', 'projects/repo', { id: a, repo: 'you/mast' })).project;
+  assert.deepEqual([moved.issues, entry(a).nextIssue, here.length], [[], null, 7]);
+  await api('POST', 'issues', { id: a, title: 'New', kind: 'code' });
+  assert.deepEqual([gh.repos['you/mast'].length, names(gh.repos['you/mast'][0])], [1, []]);
+
+  // A new project never inherits the issues of a removed one.
+  await api('DELETE', 'projects', { id: b });
+  const c = await make('Keel');
+  assert.deepEqual([c > b, (await find(c)).issues], [true, []]);
+  for (const id of [a, c]) await api('DELETE', 'projects', { id });
+  here.length = 0;
 });
 test('a project can be renamed without touching its repo', async () => {
   const id = await idOf(repo);
@@ -274,7 +318,7 @@ test('descriptions are saved in the map and never on GitHub', async () => {
   assert.equal('description' in entry(c.id), false);
   assert.equal((await api('POST', 'projects/repo', { id: c.id, repo: 'you/mapped' })).status, 400); // no such repo
   assert.deepEqual([gh.about['you/own'], gh.about['you/other']], ['Has its own', 'Other']);
-  assert.equal(gh.log.some(([m, url]) => m === 'PATCH' && !url.includes('/issues/')), false);
+  assert.equal(gh.log.some(([m, url]) => m === 'PATCH' && !/\/(issues|labels)\//.test(url)), false);
 });
 test('the old choice of where to save descriptions is dropped from the file', async () => {
   byHand((d) => { d.settings = { descriptions: 'repo', mine: 1 }; });

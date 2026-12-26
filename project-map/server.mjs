@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { BASE, HOSTED, HOSTS, LISTEN, ORIGINS, PORT, SIGN_IN } from './config.mjs';
-import { KINDS, GitHubError, listRepos, readProjects, createIssue, setIssueDone, whoAmI, withIssue } from './github.mjs';
+import { KINDS, GitHubError, listRepos, readProjects, createIssue, setIssueDone, renameLabel, whoAmI, withIssue } from './github.mjs';
 import { addProject, changeProject, changeSettings, DEFAULT_GROUP, knownProjects, moveOnMap, placeAutomatically, readMap, removeProject, renameGroup, tryHome, putInSuperGroup, renameSuperGroup, moveSuperGroup, colorSuperGroup, isColor } from './map.mjs';
 import { dropSavedToken, finishSignIn, hasSavedToken, identify, signOut, startSignIn, useToken } from './auth.mjs';
 import { homeOf, saveHome } from './store.mjs';
@@ -26,12 +26,13 @@ function pinsFrom(v) {
   need(ok(v?.groups, (k) => k && k === groupText(k)) && ok(v.projects, (k) => /^\d+$/.test(k)), 'Those positions are not valid.');
   return { groups: v.groups, projects: v.projects };
 }
+const notHome = (me, repo) => need(repo.toLowerCase() !== me.home.toLowerCase(), 'Your map is kept in that repo. Projects without their own repo already have their issues there.');
 async function find(me, id) {
   const project = (await knownProjects(me)).find((p) => p.id === id);
   need(project, "That project isn't on the map any more. Refresh to see the current ones.");
   return project;
 }
-const live = async (me, project) => (await readProjects(me.token, [project]))[0];
+const live = async (me, project) => (await readProjects(me, [project]))[0];
 // The write has already worked here, so a failed read must not look like a failed save.
 async function after(me, project, issue, kind, done) {
   const read = await live(me, project).catch(() => null);
@@ -48,7 +49,7 @@ const routes = {
     try {
       if (!me.home) { await whoAmI(me.token); return { ...about(me), projects: [] }; } // does GitHub still accept it?
       const { projects, settings } = await readMap(me);
-      return { ...about(me), settings, projects: await readProjects(me.token, projects), fetchedAt: new Date().toISOString() };
+      return { ...about(me), settings, projects: await readProjects(me, projects), fetchedAt: new Date().toISOString() };
     } catch (e) {
       if (e.status === 409) return { ...about(me), projects: [], problem: e.message }; // the map's repo needs attention
       // GitHub ended the sign-in. Go on with the saved token if there is one.
@@ -85,6 +86,7 @@ const routes = {
     }
     const repo = repoText(b.repo) || null, name = text(b.name, 80) || repo?.split('/')[1];
     need(name, 'Give the project a name.');
+    if (repo) notHome(me, repo);
     const kinds = Object.keys(KINDS).filter((k) => b.kinds?.includes(k));
     need(kinds.length, 'Choose at least one part.');
     const description = describe(b.description);
@@ -98,9 +100,10 @@ const routes = {
     need(repo, 'Enter the repo as owner/name.');
     need(!project.idea, 'Turn the idea into a project first.');
     need(!project.repo, 'This project already has a repo.');
+    notHome(me, repo);
     const read = await live(me, { ...project, repo });
     need(read.url, read.error);
-    return { project: { ...read, ...await changeProject(me, project.id, { repo }) } };
+    return { project: { ...read, ...await changeProject(me, project.id, { repo, next: null }) } }; // the next step was an issue in the map's repo
   },
   'PATCH /api/projects': async (b, me) => {
     const project = await find(me, b.id), fields = {};
@@ -123,8 +126,9 @@ const routes = {
     need(Object.keys(fields).length, 'There is nothing to change.');
     need(!project.idea || fields.idea === false || !['status', 'next', 'kinds'].some((k) => k in fields), 'Turn the idea into a project first.');
     const saved = await changeProject(me, project.id, fields, b.at, pins);
+    if (fields.name && !project.repo && !project.idea) await renameLabel(me, project, fields.name)?.catch(() => {}); // only for people reading GitHub, so it may fail
     // Other categories mean another count of the same issues, so read them again.
-    const read = fields.kinds && saved.repo ? await live(me, saved).catch(() => null) : null;
+    const read = fields.kinds && !project.idea ? await live(me, saved).catch(() => null) : null;
     return { fields: { ...saved, ...(fields.note !== undefined && { description: fields.note || '' }) }, project: read && !read.error ? read : null };
   },
   'DELETE /api/projects': async (b, me) => {
@@ -166,21 +170,21 @@ const routes = {
   },
   'POST /api/issues': async (b, me) => {
     let project = await find(me, b.id);
-    need(project.repo, 'Attach a repo before creating issues.');
+    need(!project.idea, 'Turn the idea into a project first.');
     const title = text(b.title, 256);
     need(title, 'Give the issue a title.');
     need(Object.hasOwn(KINDS, b.kind), 'Choose a part for the issue.');
     if (!project.kinds.includes(b.kind)) {
       project = await changeProject(me, project.id, { kinds: [...project.kinds, b.kind] });
     }
-    const issue = await createIssue(me.token, project, title, b.kind);
+    const issue = await createIssue(me, project, title, b.kind);
     return after(me, project, issue, b.kind, false);
   },
   'PATCH /api/issues': async (b, me) => {
     const project = await find(me, b.id);
-    need(project.repo, 'This project has no repo yet.');
+    need(!project.idea, 'Turn the idea into a project first.');
     need(Number.isInteger(b.number) && b.number > 0 && typeof b.done === 'boolean', 'That issue number is not valid.');
-    const issue = await setIssueDone(me.token, project.repo, b.number, b.done);
+    const issue = await setIssueDone(me.token, project.repo || me.home, b.number, b.done);
     const names = (issue.labels || []).map((l) => (l.name || l).toLowerCase());
     const kind = project.kinds.slice(1).find((k) => names.includes(KINDS[k].label)) || project.kinds[0];
     return after(me, project, issue, kind, b.done);

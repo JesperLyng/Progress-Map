@@ -3,6 +3,7 @@
 //   settings: { snap? }   groups: [{ name, position?, superGroup? }]
 //   superGroups: [{ name, color }], only those with a chosen color
 //   projects: [{ id, name, description?, group, position?, status, repo, parts, nextIssue }]
+//   lastId: the highest number of a removed project. Numbers aren't used again, because issues refer to them.
 //   An idea is in the same list, as { id, name, description?, group, position?, idea: true }.
 // A group's position is counted from the middle of the map, a project's from the middle of its group.
 // Anything else in the file is left alone.
@@ -62,9 +63,10 @@ function parse(text, home) {
   if (data.version > VERSION) throw new GitHubError(`${FILE} in ${home} was saved by a newer Progress Map. Update the app on this computer, then refresh.`, 409);
   return complete(data);
 }
+const nextId = ({ projects, lastId }) => Math.max(0, ...[lastId, ...projects.map((x) => x.id)].filter(Number.isInteger)) + 1;
 function complete(data) {
   const { version, settings, groups, projects, ...others } = data, ids = new Set();
-  for (const p of projects) { if (!Number.isInteger(p.id) || ids.has(p.id)) p.id = Math.max(0, ...projects.map((x) => Number.isInteger(x.id) ? x.id : 0)) + 1; ids.add(p.id); }
+  for (const p of projects) { if (!Number.isInteger(p.id) || ids.has(p.id)) p.id = nextId(data); ids.add(p.id); }
   const { descriptions, ...kept } = isObject(settings) ? settings : {}; // descriptions: an old choice that no longer exists
   return { version: VERSION, settings: kept, groups: Array.isArray(groups) ? groups.filter((g) => isObject(g) && typeof g.name === 'string') : [], projects, ...others };
 }
@@ -149,7 +151,7 @@ function describeChange(name, f) {
 // at: where it sits in its group, if it was put down by hand.
 export const addProject = (me, project, at, pins) => edit(me, (data) => {
   checkRepo(data.projects, project.repo);
-  const p = put({ id: Math.max(0, ...data.projects.map((x) => x.id)) + 1 }, { ...project, area: groupName(data.projects, project.area) });
+  const p = put({ id: nextId(data) }, { ...project, area: groupName(data.projects, project.area) });
   data.projects.push(p);
   if (at) { p.position = at; pin(data, pins); }
   return [`Add ${project.idea ? 'the idea ' : ''}${project.name}`, toProject(p)];
@@ -165,6 +167,7 @@ export const changeProject = (me, id, fields, at, pins) => edit(me, (data) => {
 });
 export const removeProject = (me, id) => edit(me, (data) => {
   const p = pick(data, id), { name, idea, repo } = toProject(p);
+  data.lastId = nextId(data) - 1;
   data.projects.splice(data.projects.indexOf(p), 1);
   return [idea ? `Delete the idea ${name}` : repo ? `Remove ${name}` : `Delete the project ${name}`];
 });

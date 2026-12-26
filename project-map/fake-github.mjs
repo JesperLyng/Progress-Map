@@ -3,7 +3,7 @@ import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 const sha = (text) => createHash('sha1').update(text).digest('hex');
 export function fakeGitHub(port = 0) {
-  const issue = (number, title, label, done) => ({ number, title, labels: label ? [{ name: label }] : [], state: done ? 'closed' : 'open', html_url: `https://github.com/you/demo/issues/${number}`, updatedAt: '2026-12-20T10:00:00Z' });
+  const issue = (number, title, label, done) => ({ number, title, labels: label ? [{ name: label }] : [], state: done ? 'closed' : 'open', html_url: `https://github.com/you/demo/issues/${number}`, updatedAt: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00Z' });
   const repos = {
     'you/greenhouse-monitor': [issue(1, 'Read the humidity sensor', null, true), issue(2, 'Alert on frost'), issue(3, 'Solder the second board', 'electronics'), issue(4, 'Test on a breadboard', 'electronics', true), issue(5, 'Print the case', 'build')],
     'you/recipe-box': [issue(1, 'Search by ingredient', null, true), issue(2, 'Import from a link')],
@@ -12,7 +12,7 @@ export function fakeGitHub(port = 0) {
   Object.assign(repos, { 'you/ProgressMapData': [], 'you/other-notes': [], 'friend/their-map': [], 'friend/their-code': [] });
   // Tokens and the people they belong to. Signing in hands out more. person: who is signed in on GitHub's own site.
   const tokens = { github_pat_fake: 'you', github_pat_friend: 'friend', github_pat_stranger: 'stranger' }, codes = {}, renewals = {}, APP = { id: 'fake-app', secret: 'fake-secret' };
-  const labels = {}, log = [], about = { 'you/recipe-box': 'All our recipes' }, files = {}, hidden = { noContents: false, public: false, delay: 0, fail: false, person: 'you', lasts: 28800, denies: false };
+  const labels = {}, log = [], about = { 'you/recipe-box': 'All our recipes' }, files = {}, hidden = { noContents: false, public: false, delay: 0, fail: false, noIssues: 0, person: 'you', lasts: 28800, denies: false };
   const node = (i) => ({ number: i.number, title: i.title, url: i.html_url, updatedAt: i.updatedAt, labels: { nodes: i.labels } });
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
@@ -69,10 +69,17 @@ export function fakeGitHub(port = 0) {
       if (now !== undefined && b.sha !== sha(now)) return send(409, { message: `${name} does not match` });
       files[key] = Buffer.from(b.content, 'base64').toString(); return send(200, { content: { sha: sha(files[key]) } });
     }
-    const [, repo, what, number] = url.match(/^\/repos\/([^/]+\/[^/]+)\/(labels|issues)(?:\/(\d+))?$/) || [];
+    const [, repo, what, number] = url.match(/^\/repos\/([^/]+\/[^/]+)\/(labels|issues)(?:\/([^/]+))?$/) || [];
     if (!repos[repo] || !sees(repo)) return send(404, { message: 'Not Found' });
+    if (hidden.noIssues && repo === 'you/ProgressMapData') return send(hidden.noIssues, { message: 'No issues here' });
+    if (what === 'labels' && req.method === 'PATCH') {
+      const old = decodeURIComponent(number); if (!labels[repo + old]) return send(404, { message: 'Not Found' });
+      delete labels[repo + old]; labels[repo + b.new_name] = true;
+      for (const i of repos[repo]) for (const l of i.labels) if (l.name === old) l.name = b.new_name;
+      return send(200, {});
+    }
     if (what === 'labels') { const key = repo + b.name; if (labels[key]) return send(422, { message: 'Validation Failed' }); labels[key] = true; return send(201, {}); }
-    if (req.method === 'GET') return send(200, repos[repo].filter((i) => i.state === 'open'));
+    if (req.method === 'GET') return send(200, q.get('page') > 1 ? [] : repos[repo].filter((i) => q.get('state') === 'all' || i.state === 'open'));
     if (req.method === 'POST') { const made = issue(repos[repo].length + 1, b.title); made.body = b.body; made.labels = b.labels.map((name) => ({ name })); repos[repo].push(made); return send(201, made); }
     const found = repos[repo].find((i) => i.number === Number(number)); Object.assign(found, b, b.labels && { labels: b.labels.map((name) => ({ name })) }); send(200, found);
   });

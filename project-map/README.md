@@ -1,6 +1,6 @@
 # Progress Map
 
-A mind map of your projects. A project's progress comes from the issues in its GitHub repo. You can add a project without a repo and attach one later.
+A mind map of your projects. A project's progress comes from the issues in its GitHub repo. A project without its own repo keeps its issues in the repo where your map is, and you can attach a repo later.
 
 ## Start
 
@@ -12,8 +12,8 @@ Connect by signing in with GitHub, once that's set up (see below), or with a tok
 
 ## What goes where
 
-- **On GitHub:** issues. Creating one here creates it there, ticking closes it, unticking reopens it.
-- **In a private repo you choose:** the map itself, in one file called `map.json`. You can choose another repo in Settings, and copy the map there.
+- **On GitHub:** issues. Creating one here creates it there, ticking closes it, unticking reopens it. A project's issues are in its own repo, or otherwise in the private repo below.
+- **In a private repo you choose:** the map itself, in one file called `map.json`. You can choose another repo in Settings, and copy the map there. Issues aren't copied.
 - **In `data/`:** your token, sign-ins, and which repo the map is in. On Windows the token is encrypted for your user account; on other systems only the file's permissions protect it. Sign-ins are always encrypted. Don't share this folder.
 
 The map reads GitHub when the page loads and when you press Refresh.
@@ -44,6 +44,12 @@ Select a project or idea and press Delete, or use the button under Edit. Ideas a
 ## Ideas
 
 An idea is a title and a note, without issues or progress. Double-click an empty spot on the map to write one down there: Enter or clicking away saves it, Esc cancels. It joins the group right beside it, if there is one. You can also use Add, then Idea. Without a group it goes in one called Ideas. When it gets serious, use Turn into project: it keeps its note, group and place, and you can attach a repo. In `map.json` it's an entry in `projects` with `idea: true`.
+
+## Projects without their own repo
+
+Their issues are in the repo where the map is, with a label such as `project-12: Tree house`. The app only looks at the number, which is the project's `id` in `map.json`. An issue you create on GitHub with that label shows up on the map too. Numbers of removed projects aren't used again; `lastId` remembers the highest one.
+
+When you attach a repo, new issues go there. The old ones stay where they are and no longer show on the map.
 
 ## Parts
 
@@ -85,7 +91,7 @@ In server mode everyone connects as themselves and has their own map. Pasting a 
 
 ## Token permissions
 
-- **Issues, read and write:** for the issues in your projects.
+- **Issues, read and write:** for the issues in your projects, also in the private repo for the map.
 - **Contents, read and write:** for `map.json`. A token has the same permissions in every repo it covers, so it can also change the code there. The same goes for signing in.
 
 ## Tests
