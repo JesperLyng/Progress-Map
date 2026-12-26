@@ -119,11 +119,18 @@ const share = (part) => total(part) ? part.closed / total(part) : 0;
 const overall = (p) => Math.round(100 * p.parts.reduce((n, x) => n + share(x), 0) / p.parts.length);
 const open = (p) => p.issues.filter((i) => !i.done);
 const next = (p) => open(p).find((i) => i.number === p.next) || open(p)[0];
-function summary(p) {
-  if (p.error) return "Can't read issues";
-  if (!p.repo) return p.status === 'moving' ? 'No repo yet' : STATUS[p.status];
-  const n = next(p), what = n ? n.title : p.parts.some(total) ? 'All issues closed' : 'No issues yet';
-  return p.status === 'resting' ? 'Resting' : p.status === 'waiting' ? 'Waiting: ' + what : what;
+// Under the project's name: its status if it isn't moving, then its description.
+function about(p) {
+  if (p.error) return [["Can't read issues", 'wait']];
+  const text = p.description || (p.repo ? '' : 'No repo yet');
+  return [p.status !== 'moving' && [STATUS[p.status], p.status === 'waiting' ? 'wait' : ''], text && [text, p.status === 'moving' ? '' : 'one']].filter(Boolean);
+}
+// In a part's box: the project's next issue if it belongs to that part, otherwise how many are open.
+function partNote(p, part) {
+  if (p.error || !p.repo) return '';
+  const n = next(p);
+  if (n?.kind === part.kind) return (p.status === 'waiting' ? 'Waiting for: ' : 'Next: ') + n.title;
+  return part.open ? `${part.open} open` : part.closed ? 'All issues closed' : 'No issues yet';
 }
 function ago(iso) {
   if (!iso) return '';
@@ -147,7 +154,7 @@ function spoke(side, y) {
   const x = side * 114, far = Math.hypot(x, y), ux = x / far, uy = y / far, bend = (far - 58) * 0.45;
   return `M${ux * 56} ${uy * 56}C${ux * (58 + bend)} ${uy * (58 + bend)} ${x - side * 40} ${y} ${x} ${y}`;
 }
-const ROOM = 92, TWIG = 58, GAP = 36;
+const ROOM = 92, TWIG = 92, GAP = 36;
 function layout() {
   const groups = [...Map.groupBy(state.projects, (p) => p.area)].map(([name, items]) => ({ name, items }));
   const sides = { '-1': [], 1: [] }, load = { '-1': 0, 1: 0 };
@@ -176,9 +183,9 @@ let L = layout();
 const px = (n) => n + 'px';
 function place() {
   const W = $('map').clientWidth, H = $('map').clientHeight, on = L.nodes.find((n) => n.p.id === state.sel);
-  const x0 = !L.nodes.some((n) => n.side < 0) ? -58 : on?.side < 0 ? -707 : -517, x1 = !L.nodes.some((n) => n.side > 0) ? 58 : on?.side > 0 ? 707 : 517;
+  const x0 = !L.nodes.some((n) => n.side < 0) ? -58 : on?.side < 0 ? -747 : -517, x1 = !L.nodes.some((n) => n.side > 0) ? 58 : on?.side > 0 ? 747 : 517;
   const k = Math.max(0.72, Math.min(1.1, (W - 48) / (x1 - x0), (H - 150) / (L.bottom - L.top))) * view.zoom;
-  const cx = (x1 - x0) * k <= W || !on ? (x0 + x1) / 2 : on.side * (731 - W / 2 / k);
+  const cx = (x1 - x0) * k <= W || !on ? (x0 + x1) / 2 : on.side * (771 - W / 2 / k);
   const cy = (L.bottom - L.top) * k <= H || !on ? 0 : on.cy;
   $('world').style.transform = `translate(${W / 2 - cx * k + view.dx}px, ${H / 2 - cy * k + view.dy}px) scale(${k})`;
 }
@@ -205,12 +212,12 @@ function drawMap() {
     }, a.name)),
     ...L.nodes.map(({ p, side, cy }) => h('button', {
       type: 'button', className: `node ${p.status}${shown(p) || p === sel ? '' : ' dim'}`, 'data-k': 'node ' + p.id, 'aria-pressed': String(p === sel),
-      'aria-label': `${p.name}, ${p.repo ? overall(p) + ' percent, ' : ''}${summary(p)}`, style: { left: px(side > 0 ? 285 : -517), top: px(cy - 36) },
+      'aria-label': `${p.name}, ${p.repo ? overall(p) + ' percent, ' : ''}${about(p).map(([t]) => t).join(', ')}`, style: { left: px(side > 0 ? 285 : -517), top: px(cy - 36) },
       onclick: () => { Object.assign(state, { sel: p.id, group: null, adding: false, changing: false, edit: null, attach: '', draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); if (!p.repo) loadRepos(); },
     }, h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, p.repo ? overall(p) : '–')),
-      h('span', { className: 'words' }, h('b', null, p.name), h('span', { className: p.error || p.status === 'waiting' ? 'wait' : '' }, summary(p))), badge(changes.status(p.id)))),
-    ...L.twigs.map((t) => h('div', { className: 'twig', style: { left: px(t.side > 0 ? 557 : -707), top: px(t.cy - 24) } },
-      h('span', null, h('span', null, KIND[t.part.kind][0]), h('span', null, sel.repo ? Math.round(share(t.part) * 100) + '%' : '–')), h('div', { className: 'bar', style: { background: bar(t.part) } }))));
+      h('span', { className: 'words' }, h('b', null, p.name), about(p).map(([text, className]) => h('span', { className }, text))), badge(changes.status(p.id)))),
+    ...L.twigs.map((t) => h('div', { className: 'twig', style: { left: px(t.side > 0 ? 557 : -747), top: px(t.cy - 40) } },
+      h('span', null, h('span', null, KIND[t.part.kind][0]), h('span', null, sel.repo ? Math.round(share(t.part) * 100) + '%' : '–')), h('div', { className: `note${sel.status === 'waiting' && next(sel)?.kind === t.part.kind ? ' wait' : ''}` }, partNote(sel, t.part)), h('div', { className: 'bar', style: { background: bar(t.part) } }))));
   place();
 }
 

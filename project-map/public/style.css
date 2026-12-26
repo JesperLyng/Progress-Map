@@ -50,9 +50,11 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 .words{min-width:0}
 .words b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25;font-weight:600}
 .words span{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:14px;line-height:1.2;font-weight:400;color:var(--soft)}
-.words .wait{color:#a3300f;font-weight:600}
-.twig{width:150px;height:48px;padding:6px 10px 8px;border-radius:6px;background:#fff;display:flex;flex-direction:column;justify-content:space-between}
+.words .one{-webkit-line-clamp:1}
+.words .wait,.note.wait{color:#a3300f;font-weight:600}
+.twig{width:190px;height:80px;padding:6px 10px 8px;border-radius:6px;background:#fff;display:flex;flex-direction:column;justify-content:space-between}
 .twig>span{display:flex;justify-content:space-between;font-size:15px;font-weight:600;line-height:1.2}
+.note{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;font-size:14px;line-height:1.2;color:var(--soft)}
 .bar{height:8px;border-radius:4px}
 #legend{position:absolute;left:16px;bottom:16px;display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 14px;border-radius:6px;background:var(--deep);color:#fff;font-size:14px}
 #legend span{display:flex;align-items:center;gap:6px}
