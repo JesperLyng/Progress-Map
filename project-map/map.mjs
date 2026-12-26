@@ -138,10 +138,12 @@ function describeChange(name, f) {
   return f.note !== undefined ? `Change the description of ${name}` : `Change ${name}`;
 }
 
-export const addProject = (me, project) => edit(me, (data) => {
+// at: where it sits in its group, if it was put down by hand.
+export const addProject = (me, project, at, pins) => edit(me, (data) => {
   checkRepo(data.projects, project.repo);
   const p = put({ id: Math.max(0, ...data.projects.map((x) => x.id)) + 1 }, { ...project, area: groupName(data.projects, project.area) });
   data.projects.push(p);
+  if (at) { p.position = at; pin(data, pins); }
   return [`Add ${project.idea ? 'the idea ' : ''}${project.name}`, toProject(p)];
 });
 // at: where the project sits in its new group, if it was placed by hand. Otherwise it gives up its place.

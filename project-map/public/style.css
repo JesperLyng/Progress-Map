@@ -67,6 +67,8 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 #legend{position:absolute;left:16px;bottom:16px;display:flex;flex-wrap:wrap;gap:6px 16px;padding:10px 14px;border-radius:6px;background:var(--deep);color:#fff;font-size:14px}
 #legend span{display:flex;align-items:center;gap:6px}
 #legend i{width:14px;height:14px;border-radius:50%;border:2px solid #fff}
+.capture{position:absolute;transform:translate(-50%,-50%);width:248px;padding:8px;border-radius:10px;background:#fff1bd;box-shadow:0 0 0 3px var(--mark);display:grid;gap:4px;cursor:default;-webkit-user-select:text;user-select:text}
+.capture span{font-size:13px;color:var(--soft);overflow-wrap:anywhere}
 #zoom{position:absolute;right:16px;top:16px;display:flex;gap:4px}
 #zoom button{min-width:44px;background:var(--deep);color:#fff}
 .stack{display:flex;flex-direction:column;gap:20px}

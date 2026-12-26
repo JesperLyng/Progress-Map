@@ -79,7 +79,8 @@ const routes = {
     if (b.idea === true) {
       const name = text(b.name, 80), note = describe(b.description) || null;
       need(name, 'Give the idea a title.');
-      const project = await addProject(me, { idea: true, name, note, area: groupText(b.area) || 'Ideas' });
+      if (b.at !== undefined) need(isPlace(b.at), 'Those positions are not valid.');
+      const project = await addProject(me, { idea: true, name, note, area: groupText(b.area) || 'Ideas' }, b.at, b.at && pinsFrom(b.pins));
       return { project: await live(me, project) };
     }
     const repo = repoText(b.repo) || null, name = text(b.name, 80) || repo?.split('/')[1];

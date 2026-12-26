@@ -62,6 +62,15 @@ function change(p, fields, what) {
     settle: (list, r) => one(p.id, (x) => ({ ...x, ...r.fields }))(list),
   });
 }
+// An idea put down on the map. It has a temporary number below zero until it's saved.
+let captured = 0;
+function captureIdea(name, area, at, pins) {
+  const add = (p) => (list) => [...list.map((x) => x.id === MAP ? pinned({ ...x, offsets: { ...x.offsets, [p.id]: at } }, pins) : x), p];
+  const id = --captured, idea = { id, idea: true, unsaved: true, repo: null, url: null, error: null, name, area, description: '', status: 'moving', next: null, touched: null, kinds: ['code'], parts: [{ kind: 'code', open: 0, closed: 0 }], issues: [] };
+  if (state.filter !== 'idea') state.filter = 'all';
+  view.auto = false;
+  changes.run({ keys: [id, MAP], what: `save the idea “${name}”`, apply: add(idea), send: () => api('POST', 'projects', { idea: true, name, area, at, pins: savedOnly(pins) }), settle: (list, r) => add(r.project)(list) });
+}
 // The idea keeps its name, note, group and place.
 function becomeProject(p, kinds) {
   const apply = (fields) => one(p.id, (x) => ({ ...withKinds(x, kinds), ...fields, idea: false }));
@@ -133,10 +142,11 @@ function renameGroup(from, typed) {
 // Places on the map: { groups: { name: [x, y] }, projects: { id: [x, y] } }. A project's place is counted from its group.
 // Only the thing that was moved changes. pins hold everything else where it is on screen, unless it has a place already.
 const pinned = (m, pins) => ({ ...m, positions: { ...pins.groups, ...m.positions }, offsets: { ...pins.projects, ...m.offsets } });
+const savedOnly = (pins) => pins && { ...pins, projects: Object.fromEntries(Object.entries(pins.projects).filter(([id]) => id > 0)) }; // ideas still being saved have no number yet
 function moveOnMap({ group, project }, at, pins) {
   const name = group ?? state.projects.find((p) => p.id === project)?.name;
   const apply = one(MAP, (m) => { const n = pinned(m, pins); if (group) n.positions[group] = at; else n.offsets[project] = at; return n; });
-  changes.run({ keys: [MAP, group ? 'area ' + group : project], what: `move ${group ? 'the group ' : ''}${name}`, apply, send: () => api('PATCH', 'positions', { group, project, at, pins }) });
+  changes.run({ keys: [MAP, group ? 'area ' + group : project], what: `move ${group ? 'the group ' : ''}${name}`, apply, send: () => api('PATCH', 'positions', { group, project, at, pins: savedOnly(pins) }) });
 }
 function placeAutomatically() {
   changes.run({ keys: [MAP], what: 'place everything automatically', apply: one(MAP, (m) => ({ ...m, positions: {}, offsets: {} })), send: () => api('DELETE', 'positions', {}) });
@@ -155,7 +165,7 @@ function moveProject(p, typed) {
     const m = { ...x, offsets: forget(x.offsets, [p.id]) };
     return at ? pinned({ ...m, offsets: { ...m.offsets, [p.id]: at } }, pins) : m;
   });
-  changes.run({ keys: [p.id, MAP], what: `move ${p.name} to ${area}`, apply: apply(area), send: () => api('PATCH', 'projects', { id: p.id, area, at, pins }), settle: (list, r) => apply(r.fields.area)(list) });
+  changes.run({ keys: [p.id, MAP], what: `move ${p.name} to ${area}`, apply: apply(area), send: () => api('PATCH', 'projects', { id: p.id, area, at, pins: savedOnly(pins) }), settle: (list, r) => apply(r.fields.area)(list) });
 }
 // Without a repo there is nothing left of it elsewhere, so then it's called deleting.
 const removal = (p) => p.idea ? { label: 'Delete idea', ask: `Delete the idea ${p.name}?${p.description ? ' Its note goes too.' : ''}`, what: `delete the idea ${p.name}` }
@@ -288,6 +298,7 @@ let L = layout();
 const px = (n) => n + 'px';
 
 // The view only changes when the user moves it, or to bring a selected project on screen.
+let capture = null; // the field for a new idea on the map: { follow(), done(save) }
 const PARTS = 230; // room for the parts beside a project
 function fit() {
   const W = $('map').clientWidth, H = $('map').clientHeight;
@@ -320,6 +331,7 @@ function place() {
   const { x, y, k } = view;
   $('world').style.transform = `translate(${x}px, ${y}px) scale(${k})`;
   // The grid belongs to the map: a line crosses the middle of the center circle, and it moves and zooms along.
+  capture?.follow();
   $('map').style.backgroundPosition = `${x}px ${y}px`; $('map').style.backgroundSize = `${GRID * k}px ${GRID * k}px`;
 }
 // From a group to a project: side to side if there's room between them, otherwise top to bottom.
@@ -355,7 +367,7 @@ function drawMap() {
     ...L.nodes.map(({ p, x, cy }) => h('button', {
       type: 'button', className: `node ${filed(p)}${shown(p) || p === sel ? '' : ' dim'}`, 'data-k': 'node ' + p.id, 'aria-pressed': String(p === sel), title: 'Click to open, drag to move',
       'aria-label': `${p.idea ? 'Idea: ' : ''}${p.name}, ${p.repo ? overall(p) + ' percent, ' : ''}${about(p).map(([t]) => t).join(', ')}`, style: { left: px(x - 116), top: px(cy - 36) },
-      onclick: () => { Object.assign(state, CLOSED, { sel: p.id, part: null }, p.id !== state.last && { edit: null, attach: '', draft: '', draftKind: '' }); render(); reveal(); place(); if (!p.repo && !p.idea) loadRepos(); },
+      onclick: () => { if (p.unsaved) return; Object.assign(state, CLOSED, { sel: p.id, part: null }, p.id !== state.last && { edit: null, attach: '', draft: '', draftKind: '' }); render(); reveal(); place(); if (!p.repo && !p.idea) loadRepos(); },
     }, !p.idea && h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, p.repo ? overall(p) : '–')),
       h('span', { className: 'words' }, h('b', null, p.name), about(p).map(([text, className]) => h('span', { className }, text))), badge(changes.status(p.id)))),
     ...L.twigs.map((t) => h('button', { type: 'button', className: 'twig', 'data-k': 'part ' + t.part.kind, 'aria-pressed': String(!state.group && !state.adding && !state.settings && state.part === t.part.kind), title: sel.repo ? `Add an issue to ${KIND[t.part.kind][0]}` : 'Attach a repo to add issues', onclick: () => startIssue(t.part.kind), style: { left: px(t.x + (t.side > 0 ? 156 : -346)), top: px(t.cy - 40) } },
@@ -539,7 +551,7 @@ function leave() {
 }
 function groupForm(name) {
   let input;
-  const inside = state.projects.filter((p) => p.area === name);
+  const inside = state.projects.filter((p) => p.area === name && !p.unsaved);
   const close = () => { state.group = null; render(); };
   return h('div', { className: 'stack' },
     h('form', { className: 'stack', onsubmit: submit(() => renameGroup(name, input.value)) },
@@ -627,7 +639,7 @@ function drawPanel() {
         : state.adding ? addForm()
           : state.projects.some((x) => x.area === state.group) ? groupForm(state.group)
           : p ? (p.idea ? ideaPanel(p) : details(p))
-            : state.projects.length ? h('div', { className: 'stack' }, h('h2', null, 'Nothing selected'), h('div', null, 'Click a project or a group on the map to see it here.'))
+            : state.projects.length ? h('div', { className: 'stack' }, h('h2', null, 'Nothing selected'), h('div', null, 'Click a project or a group on the map to see it here. Double-click an empty spot to write down an idea.'))
             : h('div', { className: 'stack' }, h('h2', null, 'Start your map'), h('div', null, 'Add a project to see its issues and progress, or an idea you want to keep.'), h('button', { type: 'button', className: 'main', onclick: () => startAdding() }, 'Add to the map')));
 }
 // Saves finish at any moment, so hold the redraw while someone is mid-click or has a menu open.
@@ -655,6 +667,41 @@ function render() {
   if (el) { el.focus({ preventScroll: true }); if (typed) el.value = typed; if (range) el.setSelectionRange(...range); }
 }
 
+// Double-click an empty spot to write down an idea there.
+const APART = 80; // this close to a group or its projects, an idea joins that group
+$('map').addEventListener('dblclick', (e) => {
+  if (!state.connected || !state.home || state.problem || document.elementFromPoint(e.clientX, e.clientY)?.closest('button, .hub, .capture, #legend, #zoom')) return;
+  capture?.done(true);
+  const box = $('map').getBoundingClientRect(), step = e.shiftKey === state.snap ? 1 : GRID;
+  const [x, y] = [(e.clientX - box.x - view.x) / view.k, (e.clientY - box.y - view.y) / view.k].map((n) => Math.max(-20000, Math.min(20000, Math.round(n / step) * step)) || 0);
+  const group = groupNear(x, y), input = h('input', { type: 'text', maxLength: 80, autocomplete: 'off', placeholder: 'New idea', 'aria-label': `New idea in ${group}` });
+  const el = h('form', { className: 'capture', onsubmit: submit(() => capture?.done(true)) }, input, h('span', null, `Enter saves it in ${group}`));
+  const inside = (n, size, room) => Math.max(size / 2 + 8, Math.min(room - size / 2 - 8, n));
+  capture = {
+    follow: () => { el.style.left = px(inside(x * view.k + view.x, el.offsetWidth, $('map').clientWidth)); el.style.top = px(inside(y * view.k + view.y, el.offsetHeight, $('map').clientHeight)); },
+    done: (save) => { const name = input.value.trim(); capture = null; el.remove(); if (save && name) putDown(name, x, y); },
+  };
+  input.addEventListener('blur', () => { if (document.hasFocus()) capture?.done(true); }); // switching to another window keeps it open
+  input.addEventListener('keydown', (k) => { if (k.key === 'Escape') capture?.done(false); });
+  $('map').append(el); capture.follow(); input.focus({ preventScroll: true });
+});
+const boxesNow = () => [...L.areas.map((a) => [areaBox(a.x, a.cy), a.name]), ...L.nodes.map((n) => [nodeBox(n.x, n.cy), n.g.name])];
+function groupNear(x, y) {
+  const [a, b, c, d] = nodeBox(x, y), gap = ([p, q, r, s]) => Math.hypot(Math.max(0, p - c, a - r), Math.max(0, q - d, b - s));
+  const near = boxesNow().map(([box, name]) => [gap(box), name]).sort(([m], [n]) => m - n)[0];
+  return near?.[0] <= APART ? near[1] : L.areas.find((g) => g.name.toLowerCase() === 'ideas')?.name || 'Ideas';
+}
+function putDown(name, x, y) {
+  const group = groupNear(x, y), pins = places([group]);
+  // The first idea makes the group, which goes to the nearest free spot on the side facing the center.
+  if (!pins.groups[group]) {
+    const taken = [HUB, nodeBox(x, y), ...boxesNow().map(([b]) => b)];
+    const [gx, dy] = nearest([x - outward(x) * BESIDE, x + outward(x) * BESIDE], (gx, dy) => taken.every((b) => !overlap(areaBox(gx, y + dy), b, 10, 10)));
+    pins.groups[group] = [Math.round(gx), Math.round(y + dy)];
+  }
+  captureIdea(name, group, [x - pins.groups[group][0], y - pins.groups[group][1]], pins);
+}
+
 // Moving around the map, and moving groups and projects on it
 let drag = null;
 const fingers = new Map(); // touch points on the map, by pointer id
@@ -663,6 +710,7 @@ const pinch = () => {
   return { apart: Math.max(1, Math.hypot(ax - bx, ay - by)), x: (ax + bx) / 2 - box.x, y: (ay + by) / 2 - box.y };
 };
 $('map').addEventListener('pointerdown', (e) => {
+  if (e.target.closest('.capture')) return;
   if (e.pointerType === 'touch') {
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     if (fingers.size === 2) { // a second finger turns a drag into a pinch, and puts back what was being dragged
@@ -676,7 +724,7 @@ $('map').addEventListener('pointerdown', (e) => {
   if (drag || e.button !== 0) return;
   const key = e.target.closest('.area, .node')?.dataset.k;
   const area = L.areas.find((a) => 'area ' + a.name === key), node = L.nodes.find((n) => 'node ' + n.p.id === key), thing = area || node;
-  if (!thing && e.target.closest('button')) return;
+  if ((!thing && e.target.closest('button')) || node?.p.unsaved) return;
   drag = { id: e.pointerId, from: [e.clientX, e.clientY], view: [view.x, view.y], area, node, thing, moved: false, click: !thing && !e.target.closest('.twig, #legend, #zoom') };
   if (!thing) { $('map').setPointerCapture(e.pointerId); $('world').classList.add('held'); }
 });

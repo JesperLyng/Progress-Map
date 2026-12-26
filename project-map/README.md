@@ -38,7 +38,7 @@ Select a project or idea and press Delete, or use the button under Edit. Ideas a
 
 ## Ideas
 
-An idea is a title and a note, without issues or progress. Add one with Add, then Idea. Without a group it goes in one called Ideas. When it gets serious, use Turn into project: it keeps its note, group and place, and you can attach a repo. In `map.json` it's an entry in `projects` with `idea: true`.
+An idea is a title and a note, without issues or progress. Double-click an empty spot on the map to write one down there: Enter or clicking away saves it, Esc cancels. It joins the group right beside it, if there is one. You can also use Add, then Idea. Without a group it goes in one called Ideas. When it gets serious, use Turn into project: it keeps its note, group and place, and you can attach a repo. In `map.json` it's an entry in `projects` with `idea: true`.
 
 ## Parts
 

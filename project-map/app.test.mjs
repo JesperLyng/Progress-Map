@@ -197,6 +197,11 @@ test('an idea is kept in the map, and becomes a project in the same place', asyn
   assert.deepEqual(entry(id), { id, name: 'Whispering lamp', group: 'House', description: 'It could\nwhisper', position: [40, 80], status: 'moving', repo: null, parts: ['electronics', 'build'] });
   assert.deepEqual((({ idea, description }) => [idea, description])(await find(id)), [false, 'It could\nwhisper']);
   assert.equal((await api('POST', 'projects/repo', { id, repo: 'you/other-notes' })).status, 200);
+  const pins = { groups: { Ideas: [-240, 40], House: [9, 9] }, projects: {} }, put = { idea: true, name: 'Put down', area: 'Ideas', at: [-200, 0], pins };
+  for (const bad of [{ at: 'x' }, { at: [1] }, { pins: undefined }, { pins: { groups: {}, projects: { '-1': [0, 0] } } }]) assert.equal((await api('POST', 'projects', { ...put, ...bad })).status, 400, JSON.stringify(bad));
+  const down = (await api('POST', 'projects', put)).project, places = (await api('GET', 'map')).settings;
+  assert.deepEqual([entry(down.id).position, places.positions.Ideas, places.offsets[id]], [[-200, 0], [-240, 40], [40, 80]]);
+  await api('DELETE', 'projects', { id: down.id });
   await api('DELETE', 'projects', { id }); assert.equal(says(), 'Remove Whispering lamp');
   for (const [fields, message] of [[{ idea: true }, 'Delete the idea Gone'], [{ area: 'House', kinds: ['build'] }, 'Delete the project Gone']]) {
     await api('DELETE', 'projects', { id: (await api('POST', 'projects', { name: 'Gone', ...fields })).project.id });
