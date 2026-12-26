@@ -35,30 +35,71 @@ test('connects, and keeps the token encrypted across a restart', async () => {
   await stop(); await start();
   assert.equal((await api('GET', 'map')).connected, true);
 });
-const cards = () => gh.repos['you/ProgressMapData'];
+const FILE = 'you/ProgressMapData/map.json', saved = () => JSON.parse(gh.files[FILE]), entry = (id) => saved().projects.find((p) => p.id === id);
+const byHand = (fn) => { const d = saved(); fn(d); gh.files[FILE] = JSON.stringify(d); };
 test('the project list is kept on GitHub, not on this computer', async () => {
   await api('POST', 'projects', FIRST);
   await api('PATCH', 'projects', { id: await idOf(FIRST.repo), status: FIRST.status, next: FIRST.next });
   const { projects } = await api('GET', 'map');
   const { repo, name, area, kinds, status, next } = projects[0];
   assert.deepEqual({ repo, name, area, kinds, status, next }, FIRST);
-  assert.deepEqual(cards()[0].labels.map((l) => l.name), ['group: Web and apps', 'status: waiting']);
-  assert.match(cards()[0].body, /^Repo: https:\/\/github.com\/you\/recipe-box\nParts: Code\nNext step: you\/recipe-box#2\n/);
-  assert.equal(cards().length, 1);
+  assert.equal(gh.files[FILE], `{
+  "version": 1,
+  "settings": {
+    "descriptions": "repo"
+  },
+  "groups": [
+    {
+      "name": "Web and apps"
+    }
+  ],
+  "projects": [
+    {
+      "id": 1,
+      "name": "Recipe box",
+      "group": "Web and apps",
+      "status": "waiting",
+      "repo": "you/recipe-box",
+      "parts": ["code"],
+      "nextIssue": 2
+    }
+  ]
+}
+`);
+  assert.deepEqual(gh.log.filter(([m]) => m === 'PUT').map(([, , b]) => b.message), ['Add Recipe box', 'Set Recipe box to waiting']);
+  assert.equal(gh.repos['you/ProgressMapData'].length, 0);
   assert.deepEqual(await readdir(dir), ['token']);
 });
-test('edits made on GitHub show up, and the rest of the issue is kept', async () => {
-  cards()[0].labels = [{ name: 'Group: Kitchen' }, { name: 'status: resting' }, { name: 'mine' }];
-  cards()[0].body = cards()[0].body.replace(/\n/g, '\r\n') + '\r\nMy own notes';
+test('edits made on GitHub show up, and unknown parts of the file are kept', async () => {
+  byHand((d) => { Object.assign(d.projects[0], { group: 'Kitchen', status: 'resting', mine: 'My own notes' }); d.extra = [1]; });
   const p = (await api('GET', 'map')).projects[0];
   assert.deepEqual([p.area, p.status, p.next], ['Kitchen', 'resting', 2]);
-  await api('PATCH', 'projects', { id: await idOf(FIRST.repo), status: 'moving', next: 1 });
-  assert.match(cards()[0].body, /My own notes$/);
-  assert.match(cards()[0].body, /Next step: you\/recipe-box#1/);
-  assert.deepEqual(cards()[0].labels.map((l) => l.name), ['group: Kitchen', 'status: moving', 'mine']);
+  await api('PATCH', 'projects', { id: p.id, status: 'moving', next: 1 });
+  assert.deepEqual([entry(p.id).mine, entry(p.id).nextIssue, entry(p.id).status, saved().extra, saved().groups], ['My own notes', 1, 'moving', [1], [{ name: 'Kitchen' }]]);
+});
+test('a change made elsewhere is never overwritten', async () => {
+  const { id } = (await api('GET', 'map')).projects[0];
+  byHand((d) => { d.projects[0].name = 'Changed elsewhere'; });
+  assert.deepEqual((({ name, status }) => [name, status])((await api('PATCH', 'projects', { id, status: 'waiting' })).fields), ['Changed elsewhere', 'waiting']);
+  assert.deepEqual([entry(id).name, entry(id).status], ['Changed elsewhere', 'waiting']);
+  byHand((d) => { d.projects[0].name = 'Recipe box'; });
+  await api('GET', 'map');
+});
+test('a broken file or missing permission is explained, and the file is left alone', async () => {
+  const good = gh.files[FILE], writes = gh.log.length;
+  for (const [text, message] of [['{ "projects": [', /isn't valid JSON/], ['{}', /list of projects/], [JSON.stringify({ ...JSON.parse(good), version: 2 }), /newer Progress Map/]]) {
+    gh.files[FILE] = text;
+    assert.match((await api('GET', 'map')).problem, message);
+    assert.equal(gh.files[FILE], text);
+  }
+  gh.files[FILE] = good; gh.hidden.noContents = true;
+  assert.match((await api('GET', 'map')).problem, /Contents permission/);
+  gh.hidden.noContents = false;
+  assert.equal(gh.log.length, writes);
+  assert.equal((await api('GET', 'map')).projects.length, 1);
 });
 test('a missing or public data repo is explained, not written to', async () => {
-  const kept = cards(), before = gh.log.length;
+  const kept = gh.repos['you/ProgressMapData'], before = gh.log.length;
   gh.hidden.public = true;
   assert.match((await api('GET', 'map')).problem, /is public/);
   gh.hidden.public = false; delete gh.repos['you/ProgressMapData'];
@@ -66,9 +107,9 @@ test('a missing or public data repo is explained, not written to', async () => {
   gh.repos['you/ProgressMapData'] = kept;
   assert.equal(gh.log.length, before);
 });
-test('removing a project closes its issue', async () => {
+test('removing a project takes it out of the file', async () => {
   await api('DELETE', 'projects', { id: await idOf(FIRST.repo) });
-  assert.equal(cards()[0].state, 'closed');
+  assert.deepEqual([saved().projects, saved().groups], [[], []]);
   assert.equal((await api('GET', 'map')).projects.length, 0);
 });
 test('a rejected new token leaves the old one working', async () => {
@@ -141,7 +182,7 @@ test('a project can start without a repo and get one later', async () => {
   assert.equal((await api('POST', 'projects', { area: 'House', kinds: ['build'] })).status, 400);
   const { project } = await api('POST', 'projects', { name: 'Tree house', area: 'House', kinds: ['build'] });
   assert.deepEqual([project.repo, project.error, project.issues], [null, null, []]);
-  assert.match(cards().at(-1).body, /^Repo: not attached yet\n/);
+  assert.equal(entry(project.id).repo, null);
   await api('POST', 'projects', { name: 'Tree house', area: 'House', kinds: ['build'] }); // a second one without a repo is fine
   const { id } = project;
   assert.equal((await api('PATCH', 'projects', { id, status: 'resting' })).fields.status, 'resting');
@@ -159,19 +200,19 @@ test('a project can be renamed without touching its repo', async () => {
   assert.equal((await api('PATCH', 'projects', { id, name: '  Glass house ' })).fields.name, 'Glass house');
   assert.equal((await api('PATCH', 'projects', { id, name: ' ' })).status, 400);
   const p = (await api('GET', 'map')).projects.find((x) => x.id === id);
-  assert.deepEqual([p.name, p.repo, cards().find((c) => c.number === id).title], ['Glass house', repo, 'Glass house']);
+  assert.deepEqual([p.name, p.repo, entry(id).name], ['Glass house', repo, 'Glass house']);
 });
 test('a description lives in the repo, or with the project until there is one', async () => {
   gh.repos['you/plain'] = []; gh.repos['you/own'] = []; gh.about['you/own'] = 'Has its own';
-  const get = async (id) => (await api('GET', 'map')).projects.find((p) => p.id === id), card = (id) => cards().find((c) => c.number === id);
+  const get = async (id) => (await api('GET', 'map')).projects.find((p) => p.id === id);
   const make = async (fields) => (await api('POST', 'projects', { area: 'House', kinds: ['build'], ...fields })).project;
 
   const a = await make({ name: 'A', description: ' Two\nlines ' });
   assert.deepEqual([a.description, (await get(a.id)).description], ['Two lines', 'Two lines']);
-  assert.match(card(a.id).body, /^Repo: .*\nDescription: Two lines\nParts: /);
+  assert.equal(entry(a.id).description, 'Two lines');
   await api('POST', 'projects/repo', { id: a.id, repo: 'you/plain' });
   assert.deepEqual([gh.about['you/plain'], (await get(a.id)).description], ['Two lines', 'Two lines']);
-  assert.doesNotMatch(card(a.id).body, /Description/);
+  assert.equal('description' in entry(a.id), false);
   assert.equal((await api('PATCH', 'projects', { id: a.id, description: '' })).fields.description, '');
   assert.deepEqual([gh.about['you/plain'], (await get(a.id)).description], ['', '']);
 
@@ -202,28 +243,45 @@ test('descriptions can be kept in the map instead, from then on', async () => {
   assert.equal((await get(id)).description, ''); // cleared, so the repo's doesn't come back
   gh.repos['you/mapped2'] = [];
   assert.equal((await api('POST', 'projects', { repo: 'you/mapped2', area: 'House', kinds: ['build'], description: 'New' })).project.description, 'New');
-  assert.equal(cards().filter((c) => c.title === 'Map settings').length, 1);
   gh.hidden.noAdmin = false;
   await api('PATCH', 'settings', { descriptions: 'repo' });
   await api('PATCH', 'projects', { id, description: 'Back on the repo' });
   assert.deepEqual([gh.about['you/mapped'], (await get(id)).description], ['Back on the repo', 'Back on the repo']);
 });
 test('groups stay where they are dragged, and keep their place when renamed', async () => {
-  const at = async () => (await api('GET', 'map')).settings.positions, note = () => cards().find((c) => c.title === 'Map settings').body;
+  const at = async () => (await api('GET', 'map')).settings.positions;
   const area = (await api('GET', 'map')).projects[0].area;
-  assert.equal((await api('PATCH', 'positions', { positions: { [area]: [200, -120], 'Odd: name $&': [-160, 0] } })).status, 200);
+  assert.equal((await api('PATCH', 'positions', { positions: { [area]: [200, -120], House: [-160, 0], Gone: [1, 1] }, moved: 'House' })).status, 200);
+  assert.equal(gh.log.at(-1)[2].message, 'Move the group House');
+  assert.match(gh.files[FILE], /"position": \[200, -120\]/);
   await stop(); await start();
-  assert.deepEqual(await at(), { [area]: [200, -120], 'Odd: name $&': [-160, 0] });
+  assert.deepEqual(await at(), { [area]: [200, -120], House: [-160, 0] });
   await api('PATCH', 'settings', { descriptions: 'map' }); // other settings leave them alone
   await api('PATCH', 'groups', { group: area, name: 'Moved group' });
-  assert.deepEqual(await at(), { 'Odd: name $&': [-160, 0], 'Moved group': [200, -120] });
+  assert.deepEqual(await at(), { House: [-160, 0], 'Moved group': [200, -120] });
   for (const bad of [null, { A: [1] }, { A: [1.5, 2] }, { A: [1, 99999] }, { 'A\nRepo: x/y': [1, 2] }]) assert.equal((await api('PATCH', 'positions', { positions: bad })).status, 400);
   await api('PATCH', 'positions', { positions: {} });
   assert.deepEqual(await at(), {});
-  assert.doesNotMatch(note(), /^Position of/m);
-  assert.match(note(), /^Descriptions: map\r?\n[^]*Progress Map reads this issue/);
+  assert.equal(saved().settings.descriptions, 'map');
   await api('PATCH', 'settings', { descriptions: 'repo' });
   await api('PATCH', 'groups', { group: 'Moved group', name: area });
+});
+test('map.json is created once from the old issues, which are left alone', async () => {
+  const issue = (number, title, body, labels, more) => ({ number, title, body, labels: labels.map((name) => ({ name })), state: 'open', ...more });
+  const old = gh.repos['you/ProgressMapData'] = [
+    issue(3, 'Recipes', 'Repo: https://github.com/you/recipe-box\r\nDescription: Good food\r\nParts: Code, Build\r\nNext step: you/recipe-box#2\r\n\r\nNote', ['group: Web', 'status: waiting', 'mine']),
+    issue(5, 'Boat', 'Repo: not attached yet\nParts: Build\nNext step: not chosen\n', ['group: House', 'status: moving']),
+    issue(6, 'Gone', 'Repo: you/garden-shed\nParts: Build\n', [], { state: 'closed' }),
+    issue(7, 'Map settings', 'Descriptions: map\nPosition of Web: 200, -40\n', []), issue(8, 'Something else', null, []),
+  ], before = JSON.stringify(old), kept = gh.files[FILE];
+  delete gh.files[FILE];
+  const get = async () => { const m = await api('GET', 'map'); return [m.settings, m.projects.map((p) => [p.id, p.name, p.description, p.area, p.status, p.repo, p.kinds, p.next])]; };
+  const want = [{ descriptions: 'map', positions: { Web: [200, -40] } }, [[3, 'Recipes', 'Good food', 'Web', 'waiting', 'you/recipe-box', ['code', 'build'], 2], [5, 'Boat', '', 'House', 'moving', null, ['build'], null]]];
+  assert.deepEqual(await get(), want);
+  const file = gh.files[FILE], writes = gh.log.length;
+  assert.deepEqual(await get(), want);
+  assert.deepEqual([gh.files[FILE], gh.log.length, JSON.stringify(old)], [file, writes, before]);
+  gh.files[FILE] = kept;
 });
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };

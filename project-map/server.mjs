@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { KINDS, GitHubError, whoAmI, listRepos, readProjects, createIssue, setDescription, setIssueDone, withIssue } from './github.mjs';
-import { addCard, changeCard, DEFAULT_GROUP, descriptionsInMap, forgetCards, groupPositions, isDataRepo, keepDescriptionsIn, knownProjects, placeGroups, readCards, removeCard, renameGroup } from './cards.mjs';
+import { addProject, changeProject, DEFAULT_GROUP, descriptionsInMap, forgetMap, groupPositions, isDataRepo, keepDescriptionsIn, knownProjects, placeGroups, readMap, removeProject, renameGroup } from './map.mjs';
 import { forgetToken, loadToken, saveToken } from './store.mjs';
 
 const PORT = Number(process.env.PORT) || 4780;
@@ -14,7 +14,7 @@ let token = await loadToken(), login = null;
 
 const need = (ok, message) => { if (!ok) throw new GitHubError(message, 400); };
 const text = (v, max) => typeof v === 'string' ? v.trim().slice(0, max) : '';
-const groupText = (v) => text(typeof v === 'string' ? v.replace(/[,\s]+/g, ' ') : v, 40); // GitHub labels can't hold commas
+const groupText = (v) => text(typeof v === 'string' ? v.replace(/[,\s]+/g, ' ') : v, 40);
 const isRepo = (v) => /^[\w.-]+\/[\w.-]+$/.test(v);
 const describe = (v) => text(typeof v === 'string' ? v.replace(/[\s\p{Cc}]+/gu, ' ') : v, 350); // GitHub's limits: one line, 350 characters
 function repoText(v) {
@@ -29,7 +29,7 @@ async function find(id) {
   return project;
 }
 const live = async (project) => (await readProjects(token, [project], descriptionsInMap()))[0];
-// Saves a description in the right place and returns what the project's own issue should hold.
+// Saves a description in the right place and returns what the map should hold.
 async function saveDescription(project, description) {
   if (!project.repo) return description || null;
   if (descriptionsInMap()) return description;
@@ -47,7 +47,7 @@ const routes = {
     if (!token) return { connected: false };
     await me();
     let projects;
-    try { projects = await readCards(token, login); } catch (e) {
+    try { projects = await readMap(token, login); } catch (e) {
       if (e.status === 409) return { connected: true, login, projects: [], problem: e.message }; // the data repo needs attention
       throw e;
     }
@@ -59,10 +59,10 @@ const routes = {
     login = await whoAmI(candidate);
     await saveToken(candidate);
     token = candidate;
-    forgetCards();
+    forgetMap();
     return { login };
   },
-  'DELETE /api/token': async () => { await forgetToken(); forgetCards(); token = login = null; return {}; },
+  'DELETE /api/token': async () => { await forgetToken(); forgetMap(); token = login = null; return {}; },
   'GET /api/repos': async () => {
     const used = (await knownProjects(token, await me())).map((p) => p.repo?.toLowerCase());
     return { repos: (await listRepos(token)).filter((r) => !used.includes(r.toLowerCase()) && !isDataRepo(r)) };
@@ -82,7 +82,7 @@ const routes = {
       project.note = await saveDescription(project, description);
       read.description = description;
     }
-    return { project: { ...read, ...await addCard(token, await me(), project) } };
+    return { project: { ...read, ...await addProject(token, await me(), project) } };
   },
   'POST /api/projects/repo': async (b) => {
     const project = await find(b.id), repo = repoText(b.repo);
@@ -95,7 +95,7 @@ const routes = {
     if (note && !descriptionsInMap() && read.description === note) {
       try { await setDescription(token, repo, note); note = null; } catch (e) { code = e.code; warning = `The repo is attached, but its description wasn't saved to GitHub. ${e.message}`; }
     }
-    return { project: { ...read, ...await changeCard(token, login, project.id, { repo, note }) }, warning, code };
+    return { project: { ...read, ...await changeProject(token, login, project.id, { repo, note }) }, warning, code };
   },
   'PATCH /api/projects': async (b) => {
     const project = await find(b.id), fields = {}, shown = {};
@@ -111,10 +111,10 @@ const routes = {
     }
     const changed = Object.keys(fields).length;
     need(changed || b.description !== undefined, 'There is nothing to change.');
-    return { fields: { ...(changed && await changeCard(token, login, project.id, fields)), ...shown } };
+    return { fields: { ...(changed && await changeProject(token, login, project.id, fields)), ...shown } };
   },
   'DELETE /api/projects': async (b) => {
-    await removeCard(token, await me(), b.id);
+    await removeProject(token, await me(), b.id);
     return {};
   },
   'PATCH /api/settings': async (b) => {
@@ -125,7 +125,7 @@ const routes = {
   'PATCH /api/positions': async (b) => {
     const all = Object.entries(b.positions && typeof b.positions === 'object' ? b.positions : { '': null });
     need(all.length <= 200 && all.every(([name, at]) => name && name === groupText(name) && Array.isArray(at) && at.length === 2 && at.every((n) => Number.isInteger(n) && Math.abs(n) <= 20000)), 'Those positions are not valid.');
-    await placeGroups(token, await me(), Object.fromEntries(all));
+    await placeGroups(token, await me(), Object.fromEntries(all), groupText(b.moved));
     return {};
   },
   'PATCH /api/groups': async (b) => {
@@ -140,7 +140,7 @@ const routes = {
     need(title, 'Give the issue a title.');
     need(Object.hasOwn(KINDS, b.kind), 'Choose a part for the issue.');
     if (!project.kinds.includes(b.kind)) {
-      project = await changeCard(token, login, project.id, { kinds: [...project.kinds, b.kind] });
+      project = await changeProject(token, login, project.id, { kinds: [...project.kinds, b.kind] });
     }
     const issue = await createIssue(token, project, title, b.kind);
     return after(project, issue, b.kind, false);

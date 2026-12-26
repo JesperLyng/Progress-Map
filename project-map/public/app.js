@@ -114,7 +114,7 @@ function placeGroup(name, all) {
     keys: [MAP, 'area ' + name], what: `move the group ${name}`, apply: one(MAP, (m) => ({ ...m, positions: merge(m) })),
     send: () => {
       const list = changes.projects(), used = new Set(list.map((p) => p.area));
-      return api('PATCH', 'positions', { positions: Object.fromEntries(Object.entries(merge(list.find((p) => p.id === MAP))).filter(([k]) => used.has(k))) });
+      return api('PATCH', 'positions', { positions: Object.fromEntries(Object.entries(merge(list.find((p) => p.id === MAP))).filter(([k]) => used.has(k))), moved: name });
     },
   });
 }
@@ -334,7 +334,7 @@ function connectForm() {
     h('ol', null,
       h('li', null, h('a', { href: 'https://github.com/settings/personal-access-tokens/new', target: '_blank', rel: 'noreferrer' }, 'Create a fine-grained token'), ' on GitHub.'),
       h('li', null, 'Under Repository access, choose the repos you want on the map, or all of them.'),
-      h('li', null, 'Under Permissions, add Issues with Read and write.'),
+      h('li', null, 'Under Permissions, add Issues and Contents, both with Read and write.'),
       h('li', null, 'Paste the token here.')),
     h('label', { className: 'field' }, 'Token', input = h('input', { type: 'password', required: true, autocomplete: 'off', 'data-k': 'token' })),
     h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy }, state.busy === 'connect' ? 'Checking…' : state.changing ? 'Use this token' : 'Connect'),

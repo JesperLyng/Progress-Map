@@ -1,5 +1,7 @@
 // A stand-in for GitHub, so tests and demos never touch real repos.
 import http from 'node:http';
+import { createHash } from 'node:crypto';
+const sha = (text) => createHash('sha1').update(text).digest('hex');
 export function fakeGitHub(port = 0) {
   const issue = (number, title, label, done) => ({ number, title, labels: label ? [{ name: label }] : [], state: done ? 'closed' : 'open', html_url: `https://github.com/you/demo/issues/${number}`, updatedAt: '2026-12-20T10:00:00Z' });
   const repos = {
@@ -8,7 +10,7 @@ export function fakeGitHub(port = 0) {
     'you/garden-shed': [issue(1, 'Lay the base', null, true), issue(2, 'Fit the roof <b>in dry weather</b>')],
   };
   repos['you/ProgressMapData'] = [];
-  const labels = {}, log = [], about = { 'you/recipe-box': 'All our recipes' }, hidden = { noAdmin: false, public: false, delay: 0, fail: false };
+  const labels = {}, log = [], about = { 'you/recipe-box': 'All our recipes' }, files = {}, hidden = { noAdmin: false, noContents: false, public: false, delay: 0, fail: false };
   const node = (i) => ({ number: i.number, title: i.title, url: i.html_url, updatedAt: i.updatedAt, labels: { nodes: i.labels } });
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
@@ -36,6 +38,15 @@ export function fakeGitHub(port = 0) {
     const named = url.match(/^\/repos\/([^/]+\/[^/]+)$/)?.[1];
     if (named && req.method === 'PATCH') { if (hidden.noAdmin) return send(403, { message: 'Resource not accessible by personal access token' }); about[named] = b.description; return send(200, b); }
     if (named) return repos[named] ? send(200, { private: !hidden.public, has_issues: true }) : send(404, { message: 'Not Found' });
+    const [, holder, name] = url.match(/^\/repos\/([^/]+\/[^/]+)\/contents\/(.+)$/) || [];
+    if (name) {
+      if (hidden.noContents) return send(403, { message: 'Resource not accessible by personal access token' });
+      const key = `${holder}/${name}`, now = files[key];
+      if (req.method === 'GET') return now === undefined ? send(404, { message: 'Not Found' }) : send(200, { sha: sha(now), content: Buffer.from(now).toString('base64').replace(/.{60}/g, '$&\n') });
+      if (now !== undefined && !b.sha) return send(422, { message: '"sha" wasn\'t supplied.' });
+      if (now !== undefined && b.sha !== sha(now)) return send(409, { message: `${name} does not match` });
+      files[key] = Buffer.from(b.content, 'base64').toString(); return send(200, { content: { sha: sha(files[key]) } });
+    }
     const [, repo, what, number] = url.match(/^\/repos\/([^/]+\/[^/]+)\/(labels|issues)(?:\/(\d+))?$/) || [];
     if (!repos[repo]) return send(404, { message: 'Not Found' });
     if (what === 'labels') { const key = repo + b.name; if (labels[key]) return send(422, { message: 'Validation Failed' }); labels[key] = true; return send(201, {}); }
@@ -43,6 +54,6 @@ export function fakeGitHub(port = 0) {
     if (req.method === 'POST') { const made = issue(repos[repo].length + 1, b.title); made.body = b.body; made.labels = b.labels.map((name) => ({ name })); repos[repo].push(made); return send(201, made); }
     const found = repos[repo].find((i) => i.number === Number(number)); Object.assign(found, b, b.labels && { labels: b.labels.map((name) => ({ name })) }); send(200, found);
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, log, repos, about, hidden, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, log, repos, files, about, hidden, close: () => server.close() })));
 }
 if (process.argv[1] === import.meta.filename) console.log('Fake GitHub:', (await fakeGitHub(4790)).url);

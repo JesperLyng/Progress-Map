@@ -25,11 +25,14 @@ export async function call(token, method, path, body) {
   }
   const data = await res.json().catch(() => null);
   if (res.ok) return data;
-  if (res.status === 401) throw new GitHubError('GitHub rejected the token. It may have expired, so connect again with a new one.', 401);
-  if (res.status === 429 || res.headers.get('x-ratelimit-remaining') === '0') throw new GitHubError('GitHub is limiting requests right now. Try again in a few minutes.', 429);
-  if (res.status === 403 || res.status === 404) throw new GitHubError("Your token can't do that in this repo. Check that it includes the repo, with read and write access to issues.", 403);
-  if (res.status === 410) throw new GitHubError('Issues are turned off in this repo. Turn them on in its GitHub settings.', 410);
-  throw new GitHubError(`GitHub answered with an error: ${data?.message || res.status}`, res.status === 422 ? 422 : 502);
+  throw Object.assign(failure(res, data), { http: res.status });
+}
+function failure(res, data) {
+  if (res.status === 401) return new GitHubError('GitHub rejected the token. It may have expired, so connect again with a new one.', 401);
+  if (res.status === 429 || res.headers.get('x-ratelimit-remaining') === '0') return new GitHubError('GitHub is limiting requests right now. Try again in a few minutes.', 429);
+  if (res.status === 403 || res.status === 404) return new GitHubError("Your token can't do that in this repo. Check that it includes the repo, with read and write access to issues.", 403);
+  if (res.status === 410) return new GitHubError('Issues are turned off in this repo. Turn them on in its GitHub settings.', 410);
+  return new GitHubError(`GitHub answered with an error: ${data?.message || res.status}`, res.status === 422 ? 422 : 502);
 }
 
 export const whoAmI = async (token) => (await call(token, 'GET', '/user')).login;
