@@ -332,7 +332,7 @@ function drawMap() {
   $('world').replaceChildren(svg, h('div', { className: 'hub' }, 'My projects'),
     ...L.areas.map((a) => h('button', {
       type: 'button', className: 'area', 'data-k': 'area ' + a.name, 'aria-pressed': String(state.group === a.name), 'aria-label': `Edit group ${a.name}`, title: 'Click to edit, drag to move', style: { left: px(a.x - 64), top: px(a.cy - 26) },
-      onclick: () => { Object.assign(state, CLOSED, { group: a.name }); render(); $('panel').querySelector('input').select(); },
+      onclick: () => { Object.assign(state, CLOSED, { group: a.name, sel: null, part: null, none: true }); render(); $('panel').querySelector('input').select(); },
     }, a.name)),
     ...L.areas.map((a) => [a, changes.status('area ' + a.name)]).filter(([, s]) => s).map(([a, s]) => h('div', { className: 'badge ' + s, style: { left: px(a.x + 8), top: px(a.cy - 38) } }, SAVING[s])),
     ...L.nodes.map(({ p, x, cy }) => h('button', {
