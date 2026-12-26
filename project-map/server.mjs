@@ -81,6 +81,7 @@ const routes = {
     const project = await find(b.id), fields = {};
     if (STATUSES.includes(b.status)) fields.status = b.status;
     if (Number.isInteger(b.next)) fields.next = b.next;
+    if (b.name !== undefined) { fields.name = text(b.name, 80); need(fields.name, 'Give the project a name.'); }
     if (b.area !== undefined) { fields.area = groupText(b.area); need(fields.area, 'Give the group a name.'); }
     need(Object.keys(fields).length, 'There is nothing to change.');
     return { fields: await changeCard(token, login, project.id, fields) };

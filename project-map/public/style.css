@@ -20,6 +20,8 @@ fieldset{margin:0;padding:0;border:0}legend{padding:0;font-weight:500}
 #top .end{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .group{display:flex;flex-wrap:wrap;gap:6px}
 .add{background:var(--mark);font-weight:600}
+.title{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.title h2{min-width:0;padding-top:6px}
 #notice>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:8px 24px;background:#fbe3da;color:#7d2409;font-weight:500}
 #notice>div>span{flex:1 1 280px}
 .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:600;line-height:1.4;background:#fff0c2;color:#5c4300}

@@ -154,6 +154,13 @@ test('a project can start without a repo and get one later', async () => {
   assert.deepEqual(all.filter((p) => p.name === 'Tree house').map((p) => p.repo), ['you/new-idea', null]);
   assert.equal((await api('POST', 'issues', { id, title: 'Buy rope', kind: 'build' })).status, 200);
 });
+test('a project can be renamed without touching its repo', async () => {
+  const id = await idOf(repo);
+  assert.equal((await api('PATCH', 'projects', { id, name: '  Glass house ' })).fields.name, 'Glass house');
+  assert.equal((await api('PATCH', 'projects', { id, name: ' ' })).status, 400);
+  const p = (await api('GET', 'map')).projects.find((x) => x.id === id);
+  assert.deepEqual([p.name, p.repo, cards().find((c) => c.number === id).title], ['Glass house', repo, 'Glass house']);
+});
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };
   assert.deepEqual(withIssue(live, { number: 1, title: 'a' }, 'code', true).parts[0], { kind: 'code', open: 0, closed: 1 });

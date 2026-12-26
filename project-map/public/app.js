@@ -4,7 +4,7 @@ const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics'
 const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
 const LISTED = 8;
 const $ = (id) => document.getElementById(id);
-const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, group: null, filter: 'all', adding: false, changing: false, busy: '', error: '', repos: null, attach: '', draft: '', draftKind: '', form: blank() };
+const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, group: null, filter: 'all', adding: false, changing: false, renaming: null, busy: '', error: '', repos: null, attach: '', draft: '', draftKind: '', form: blank() };
 const changes = createChanges(() => soon());
 const view = { zoom: 1, dx: 0, dy: 0 };
 function blank() { return { repo: '', name: '', area: '', kinds: ['code'] }; }
@@ -133,6 +133,11 @@ function ring(p) {
   }).join(', ')})`;
 }
 const curve = (x1, y1, x2, y2) => { const m = (x1 + x2) / 2; return `M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`; };
+// From the point on the center circle nearest the group, out to the group's inner edge.
+function spoke(side, y) {
+  const x = side * 114, far = Math.hypot(x, y), ux = x / far, uy = y / far, bend = (far - 58) * 0.45;
+  return `M${ux * 56} ${uy * 56}C${ux * (58 + bend)} ${uy * (58 + bend)} ${x - side * 40} ${y} ${x} ${y}`;
+}
 const ROOM = 92, TWIG = 58, GAP = 36;
 function layout() {
   const groups = [...Map.groupBy(state.projects, (p) => p.area)].map(([name, items]) => ({ name, items }));
@@ -172,7 +177,7 @@ function drawMap() {
   L = layout();
   const sel = current(), line = { dim: '', plain: '', hot: '' };
   const shown = (p) => state.filter === 'all' || p.status === state.filter;
-  for (const a of L.areas) line[a.name === sel?.area ? 'hot' : 'plain'] += curve(a.side * 58, 0, a.side * 114, a.cy);
+  for (const a of L.areas) line[a.name === sel?.area ? 'hot' : 'plain'] += spoke(a.side, a.cy);
   for (const n of L.nodes) {
     const a = L.areas.find((x) => x.name === n.p.area);
     line[n.p === sel ? 'hot' : shown(n.p) ? 'plain' : 'dim'] += curve(a.side * 242, a.cy, a.side * 285, n.cy);
@@ -192,7 +197,7 @@ function drawMap() {
     ...L.nodes.map(({ p, side, cy }) => h('button', {
       type: 'button', className: `node ${p.status}${shown(p) || p === sel ? '' : ' dim'}`, 'data-k': 'node ' + p.id, 'aria-pressed': String(p === sel),
       'aria-label': `${p.name}, ${p.repo ? overall(p) + ' percent, ' : ''}${summary(p)}`, style: { left: px(side > 0 ? 285 : -517), top: px(cy - 36) },
-      onclick: () => { Object.assign(state, { sel: p.id, group: null, adding: false, changing: false, attach: '', draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); if (!p.repo) loadRepos(); },
+      onclick: () => { Object.assign(state, { sel: p.id, group: null, adding: false, changing: false, renaming: null, attach: '', draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); if (!p.repo) loadRepos(); },
     }, h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, p.repo ? overall(p) : '–')),
       h('span', { className: 'words' }, h('b', null, p.name), h('span', { className: p.error || p.status === 'waiting' ? 'wait' : '' }, summary(p))), badge(changes.status(p.id)))),
     ...L.twigs.map((t) => h('div', { className: 'twig', style: { left: px(t.side > 0 ? 557 : -707), top: px(t.cy - 24) } },
@@ -294,6 +299,19 @@ function groupForm(name) {
       onblur: (e) => { if (!drawing) moveProject(p, e.target.value); }, onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } }))),
     h('datalist', { id: 'groups' }, [...new Set(state.projects.map((p) => p.area))].map((a) => h('option', { value: a }))));
 }
+function projectName(p) {
+  if (state.renaming !== p.id) return h('div', { className: 'title' }, h('h2', null, p.name),
+    h('button', { type: 'button', 'data-k': 'rename', 'aria-label': `Rename ${p.name}`, onclick: () => { state.renaming = p.id; render(); $('panel').querySelector('input').select(); } }, 'Rename'));
+  let input;
+  const close = () => { state.renaming = null; render(); $('panel').querySelector('[data-k=rename]')?.focus(); };
+  return h('form', { className: 'part', onsubmit: submit(() => {
+    const name = input.value.trim();
+    if (name && name !== p.name) change(p, { name }, `rename ${p.name} to ${name}`);
+    close();
+  }) },
+    h('label', { className: 'field' }, 'Project name', input = h('input', { required: true, maxLength: 80, value: p.name, autocomplete: 'off', 'data-k': 'project name', onkeydown: (e) => { if (e.key === 'Escape') close(); } })),
+    h('div', { className: 'group' }, h('button', { className: 'main' }, 'Save'), h('button', { type: 'button', onclick: close }, 'Cancel')));
+}
 function details(p) {
   const n = next(p), kind = state.draftKind || p.parts[0].kind;
   const row = (i) => h('div', { className: 'check' },
@@ -301,7 +319,7 @@ function details(p) {
       onchange: (e) => tick(p, i, e.target.checked) }),
     h('span', null, h('label', { htmlFor: 'i' + i.number }, i.title), ' ', i.unsaved ? h('span', { className: 'soft' }, 'Saving…') : h('a', { href: i.url, target: '_blank', rel: 'noreferrer' }, '#' + i.number)));
   return h('div', { className: 'stack' },
-    h('div', null, h('h2', null, p.name), p.url ? h('a', { href: p.url, target: '_blank', rel: 'noreferrer' }, p.repo) : p.repo || 'No repo yet', h('div', { className: 'soft' }, ago(p.touched), ' ', badge(changes.status(p.id)))),
+    h('div', null, projectName(p), p.url ? h('a', { href: p.url, target: '_blank', rel: 'noreferrer' }, p.repo) : p.repo || 'No repo yet', h('div', { className: 'soft' }, ago(p.touched), ' ', badge(changes.status(p.id)))),
     p.error && h('div', { className: 'words' }, h('span', { className: 'wait', style: { display: 'block' } }, p.error)),
     h('div', { className: 'group', role: 'group', 'aria-label': 'Status' }, Object.entries(STATUS).map(([id, label]) => h('button', { type: 'button', 'data-k': 'status ' + id, 'aria-pressed': String(p.status === id), onclick: () => { if (p.status !== id) change(p, { status: id }, `set ${p.name} to ${label}`); } }, label))),
     n && !n.unsaved && h('label', { className: 'field' }, p.status === 'waiting' ? 'Waiting for' : 'Next step',
@@ -350,7 +368,7 @@ addEventListener('beforeunload', (e) => { if (changes.pending()) e.preventDefaul
 function render() {
   state.projects = changes.projects();
   if (!current()) state.sel = state.projects[0]?.id ?? null;
-  const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' || key === 'group name' || key?.startsWith('move ') ? was.value : null;
+  const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' || key === 'group name' || key === 'project name' || key?.startsWith('move ') ? was.value : null;
   drawing = true;
   try { drawTop(); drawMap(); drawPanel(); } finally { drawing = false; }
   const el = key && [...document.querySelectorAll('[data-k]')].find((x) => x.dataset.k === key);
