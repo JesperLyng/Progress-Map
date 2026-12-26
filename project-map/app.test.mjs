@@ -282,6 +282,35 @@ test('the old choice of where to save descriptions is dropped from the file', as
   await api('PATCH', 'settings', { snap: true });
   assert.deepEqual(saved().settings, { mine: 1, snap: true });
 });
+test('groups can be put in super groups, which move as one', async () => {
+  const says = () => gh.log.at(-1)[2].message, settings = async () => (await api('GET', 'map')).settings, group = (name) => saved().groups.find((g) => g.name === name);
+  const ids = []; for (const area of ['Boat', 'Garden', 'Robots']) ids.push((await api('POST', 'projects', { name: `In ${area}`, area, kinds: ['build'] })).project.id);
+  assert.equal((await api('PATCH', 'groups', { group: 'Boat', superGroup: ' My  life ' })).superGroup, 'My life');
+  assert.equal(says(), 'Put Boat in the super group My life');
+  assert.equal((await api('PATCH', 'groups', { group: 'Garden', superGroup: 'my LIFE' })).superGroup, 'My life');
+  await api('PATCH', 'groups', { group: 'Robots', superGroup: 'Work' });
+  assert.deepEqual((await settings()).supers, { Boat: 'My life', Garden: 'My life', Robots: 'Work' });
+  assert.equal((await api('PATCH', 'groups', { group: 'Nope', superGroup: 'Work' })).status, 400);
+
+  const pins = { groups: { Boat: [0, 40], Garden: [200, 80], Robots: [-400, 0] }, projects: { [ids[0]]: [223, 0] } };
+  assert.equal((await api('PATCH', 'positions', { superGroup: 'My life', by: [40, -80], pins })).status, 200);
+  assert.deepEqual([group('Boat').position, group('Garden').position, group('Robots').position, entry(ids[0]).position, says()], [[40, -40], [240, 0], [-400, 0], [223, 0], 'Move the super group My life']);
+  for (const bad of [{ by: [1] }, { by: undefined }, { superGroup: 'Nope' }, { superGroup: '' }, { pins: null }]) assert.equal((await api('PATCH', 'positions', { superGroup: 'My life', by: [40, 40], pins, ...bad })).status, 400, JSON.stringify(bad));
+
+  await api('PATCH', 'groups', { group: 'Boat', name: 'Ship' }); // a renamed group stays in it
+  assert.equal(group('Ship').superGroup, 'My life');
+  assert.equal((await api('PATCH', 'supergroups', { superGroup: 'My life', name: 'Personal' })).name, 'Personal');
+  assert.equal((await api('PATCH', 'supergroups', { superGroup: 'Personal', name: ' ' })).status, 400);
+  assert.equal((await api('PATCH', 'supergroups', { superGroup: 'My life', name: 'x' })).status, 400);
+  assert.equal((await api('PATCH', 'supergroups', { superGroup: 'Work', name: 'personal' })).name, 'Personal'); // joins the other one
+  assert.deepEqual((await settings()).supers, { Ship: 'Personal', Garden: 'Personal', Robots: 'Personal' });
+  await api('PATCH', 'groups', { group: 'Robots', superGroup: '' });
+  assert.equal(says(), 'Take Robots out of the super group Personal');
+  assert.equal((await api('DELETE', 'supergroups', { superGroup: 'Personal' })).status, 200);
+  assert.deepEqual([(await settings()).supers, group('Ship')], [{}, { name: 'Ship', position: [40, -40] }]);
+  for (const id of ids) await api('DELETE', 'projects', { id });
+  await api('DELETE', 'positions', {});
+});
 test('groups and projects stay where they are dragged', async () => {
   const settings = async () => (await api('GET', 'map')).settings, none = { groups: {}, projects: {} };
   const { projects } = await api('GET', 'map'), area = projects[0].area, inHouse = projects.filter((p) => p.area === 'House'), [a, b] = inHouse, last = () => gh.log.at(-1)[2].message;

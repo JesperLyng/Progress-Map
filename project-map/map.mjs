@@ -1,6 +1,6 @@
 // A map lives in one file, map.json, in a private GitHub repo that its owner chose. Every save is a commit there.
 // me: { token, login, home }, where home is that repo.
-//   settings: { snap? }   groups: [{ name, position? }]
+//   settings: { snap? }   groups: [{ name, position?, superGroup? }]
 //   projects: [{ id, name, description?, group, position?, status, repo, parts, nextIssue }]
 //   An idea is in the same list, as { id, name, description?, group, position?, idea: true }.
 // A group's position is counted from the middle of the map, a project's from the middle of its group.
@@ -21,11 +21,13 @@ function mine({ login, home }) {
 const settingsOf = ({ settings, groups, projects }) => ({
   snap: settings.snap !== false,
   positions: Object.fromEntries(groups.filter((g) => isPosition(g.position)).map((g) => [g.name, g.position.map(Math.round)])),
+  supers: Object.fromEntries(groups.filter(superOf).map((g) => [g.name, superOf(g)])),
   offsets: Object.fromEntries(projects.filter((p) => isPosition(p.position)).map((p) => [p.id, p.position.map(Math.round)])),
 });
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const superOf = (g) => typeof g.superGroup === 'string' ? g.superGroup.trim() : '';
 const isPosition = (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
 
 // What the app works with. note: the description written here, or null to show the repo's own.
@@ -168,6 +170,32 @@ export const renameGroup = (me, from, to) => edit(me, (data) => {
   for (const p of inside) { p.group = name; if (joins) delete p.position; }
   if (group && !data.groups.some((g) => g !== group && g.name === name)) group.name = name;
   return [`Rename the group ${from} to ${name}`, name];
+});
+// A super group is only a name on the groups in it, so it exists while it has groups.
+const superName = (groups, name) => groups.map(superOf).find((s) => s && same(s, name)) || name;
+const GONE = "isn't on the map any more. Refresh to see the current ones.";
+export const putInSuperGroup = (me, group, to) => edit(me, (data) => {
+  tidyGroups(data);
+  const g = data.groups.find((x) => x.name === group);
+  if (!g) throw new GitHubError(`That group ${GONE}`, 400);
+  const from = superOf(g), name = to && superName(data.groups.filter((x) => x !== g), to);
+  if (name) g.superGroup = name; else delete g.superGroup;
+  return [name ? `Put ${group} in the super group ${name}` : `Take ${group} out of the super group ${from}`, name];
+});
+// Without a new name, the super group is removed and its groups stay.
+export const renameSuperGroup = (me, from, to) => edit(me, (data) => {
+  const inside = data.groups.filter((g) => superOf(g) === from);
+  if (!from || !inside.length) throw new GitHubError(`That super group ${GONE}`, 400);
+  const name = to && superName(data.groups.filter((g) => !inside.includes(g)), to);
+  for (const g of inside) if (name) g.superGroup = name; else delete g.superGroup;
+  return [name ? `Rename the super group ${from} to ${name}` : `Remove the super group ${from}`, name];
+});
+export const moveSuperGroup = (me, name, [dx, dy], pins) => edit(me, (data) => {
+  pin(data, pins);
+  const inside = data.groups.filter((g) => superOf(g) === name && isPosition(g.position));
+  if (!name || !inside.length) throw new GitHubError(`That super group ${GONE}`, 400);
+  for (const g of inside) g.position = [g.position[0] + dx, g.position[1] + dy];
+  return [`Move the super group ${name}`];
 });
 // Gives everything that has no position yet the one it has on screen, so moving one thing never shifts the others.
 function pin(data, { groups, projects }) {

@@ -4,8 +4,8 @@ const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics'
 const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
 const LISTED = 8;
 const $ = (id) => document.getElementById(id);
-const state = { loaded: false, connected: null, problem: '', login: '', kind: '', session: false, savedToken: false, signIn: false, hosted: false, home: null, access: null, homes: null, useToken: false, projects: [], at: null, sel: null, last: null, none: false, part: null, group: null, positions: {}, offsets: {}, moving: null, filter: 'all', adding: false, changing: false, choosing: false, settings: false, edit: null, serious: null, busy: '', error: '', snap: true, repos: null, attach: '', draft: '', draftKind: '', form: blank() };
-const CLOSED = { group: null, adding: false, changing: false, choosing: false, settings: false }; // what the panel can show instead of the selected project
+const state = { loaded: false, connected: null, problem: '', login: '', kind: '', session: false, savedToken: false, signIn: false, hosted: false, home: null, access: null, homes: null, useToken: false, projects: [], at: null, sel: null, last: null, none: false, part: null, group: null, superGroup: null, positions: {}, offsets: {}, supers: {}, moving: null, filter: 'all', adding: false, changing: false, choosing: false, settings: false, edit: null, serious: null, busy: '', error: '', snap: true, repos: null, attach: '', draft: '', draftKind: '', form: blank() };
+const CLOSED = { group: null, superGroup: null, adding: false, changing: false, choosing: false, settings: false }; // what the panel can show instead of the selected project
 const changes = createChanges(() => soon());
 const view = { k: 1, x: 0, y: 0, W: 0, H: 0, auto: true, ready: false };
 function blank() { return { repo: '', name: '', description: '', area: '', kinds: ['code'], idea: false }; }
@@ -76,8 +76,8 @@ const refresh = () => doing('refresh', async () => {
 const current = () => state.projects.find((p) => p.id === state.sel);
 
 // Edits. Each one shows right away and is undone if GitHub doesn't accept it (see changes.js).
-const MAP = 'map'; // the entry for the map itself, next to the projects: { id, positions, offsets, snap }
-const NO_MAP = { id: MAP, positions: {}, offsets: {}, snap: true };
+const MAP = 'map'; // the entry for the map itself, next to the projects: { id, positions, offsets, supers, snap }
+const NO_MAP = { id: MAP, positions: {}, offsets: {}, supers: {}, snap: true };
 const asList = (r) => [...(r.projects || []), { ...NO_MAP, ...r.settings }];
 const one = (id, fn) => (list) => list.map((p) => p.id === id ? fn(p) : p);
 function change(p, fields, what) {
@@ -147,15 +147,15 @@ function create(p, title, kind) {
   });
 }
 function renameGroup(from, typed) {
-  const to = typed.replace(/[,\s]+/g, ' ').trim();
+  const to = tidyName(typed);
   if (!to || to === from) return;
   const other = state.projects.find((p) => p.area !== from && p.area.toLowerCase() === to.toLowerCase())?.area, name = other || to;
   const inside = state.projects.filter((p) => p.area === from).map((p) => p.id);
   const joins = !!other;
   const move = (area) => (list) => list.map((p) => {
     if (p.id !== MAP) return inside.includes(p.id) ? { ...p, area } : p;
-    const { [from]: at, ...others } = p.positions;
-    return { ...p, positions: at ? { ...others, [area]: others[area] || at } : others, offsets: joins ? forget(p.offsets, inside) : p.offsets };
+    const { [from]: at, ...others } = p.positions, { [from]: within, ...rest } = p.supers;
+    return { ...p, supers: within && !joins ? { ...rest, [area]: within } : rest, positions: at ? { ...others, [area]: others[area] || at } : others, offsets: joins ? forget(p.offsets, inside) : p.offsets };
   });
   state.group = name;
   changes.run({
@@ -163,6 +163,31 @@ function renameGroup(from, typed) {
     send: () => api('PATCH', 'groups', { group: from, name }), settle: (list, r) => move(r.name)(list),
     failed: () => { if (state.group === name) state.group = from; refresh(); }, // some projects may already have moved
   });
+}
+// A super group is a name on each of its groups: supers = { group: super group }.
+const tidyName = (typed) => typed.replace(/[,\s]+/g, ' ').trim();
+const superNamed = (name, but) => Object.values(state.supers).find((s) => s !== but && s.toLowerCase() === name.toLowerCase()) || name;
+const within = (group, name) => one(MAP, (m) => { const { [group]: _, ...supers } = m.supers; return { ...m, supers: name ? { ...supers, [group]: name } : supers }; });
+function putInSuper(group, typed) {
+  const to = tidyName(typed), name = to && superNamed(to, Object.values(state.supers).filter((s) => s === state.supers[group]).length === 1 ? state.supers[group] : null);
+  if (name === (state.supers[group] || '')) return render();
+  changes.run({ keys: [MAP, 'area ' + group], what: name ? `put ${group} in ${name}` : `take ${group} out of ${state.supers[group]}`, apply: within(group, name), send: () => api('PATCH', 'groups', { group, superGroup: name }), settle: (list, r) => within(group, r.superGroup)(list) });
+}
+// Without a name, the super group is removed and its groups stay.
+function renameSuper(from, typed) {
+  const to = tidyName(typed), name = to && superNamed(to, from);
+  if (name === from) return;
+  const apply = (name) => one(MAP, (m) => ({ ...m, supers: Object.fromEntries(Object.entries(m.supers).map(([g, s]) => [g, s === from ? name : s]).filter(([, s]) => s)) }));
+  state.superGroup = name || null;
+  changes.run({
+    keys: [MAP, 'super ' + (name || from)], what: name ? `rename the super group ${from} to ${name}` : `remove the super group ${from}`, apply: apply(name),
+    send: () => name ? api('PATCH', 'supergroups', { superGroup: from, name }) : api('DELETE', 'supergroups', { superGroup: from }), settle: (list, r) => apply(r.name)(list),
+    failed: () => { if (name && state.superGroup === name) state.superGroup = from; },
+  });
+}
+function moveSuper(name, groups, by, pins) {
+  const apply = one(MAP, (m) => { const n = pinned(m, pins); for (const g of groups) if (n.positions[g]) n.positions[g] = n.positions[g].map((v, i) => v + by[i]); return n; });
+  changes.run({ keys: [MAP, 'super ' + name], what: `move the super group ${name}`, apply, send: () => api('PATCH', 'positions', { superGroup: name, by, pins: savedOnly(pins) }) });
 }
 // Places on the map: { groups: { name: [x, y] }, projects: { id: [x, y] } }. A project's place is counted from its group.
 // Only the thing that was moved changes. pins hold everything else where it is on screen, unless it has a place already.
@@ -178,7 +203,7 @@ function placeAutomatically() {
 }
 const forget = (offsets, ids) => Object.fromEntries(Object.entries(offsets).filter(([id]) => !ids.includes(Number(id))));
 function moveProject(p, typed) {
-  const to = typed.replace(/[,\s]+/g, ' ').trim();
+  const to = tidyName(typed);
   if (!to || to === p.area) return render();
   const area = state.projects.find((x) => x.id !== p.id && x.area.toLowerCase() === to.toLowerCase())?.area || to;
   // A project placed by hand stays where it is, and only its line changes. Others join the new group's stack.
@@ -286,15 +311,46 @@ function layout() {
     on.side = covers(-away) < covers(away) ? -away : away;
     parts.forEach((part, i) => out.twigs.push({ part, side: on.side, x: on.x, from: on.cy, cy: mid + (i - (parts.length - 1) / 2) * TWIG }));
   }
+  out.supers = [...Map.groupBy(groups.filter((g) => state.supers[g.name]), (g) => state.supers[g.name])].map(([name, inside], i) => ({
+    name, groups: inside.map((g) => g.name), color: TINTS[i % TINTS.length],
+    ...oval([...inside.map((g) => areaBox(g.x, g.y)), ...nodes.filter((n) => inside.includes(n.g)).map((n) => nodeBox(n.x, n.cy))]),
+  }));
+  // The name sits on the edge of the oval, at the first spot where it covers nothing. It stays there during a drag.
+  for (const o of out.supers) {
+    const half = Math.min(300, o.name.length * 10 + 40) / 2, at = (turn) => [o.x + Math.sin(turn) * (o.rx - 6), o.y - Math.cos(turn) * (o.ry - 6)];
+    const covers = (turn) => { const [x, y] = at(turn); return boxes.reduce((n, b) => n + overlap([x - half, y - 20, x + half, y + 20], b, 6, 6), 0); };
+    if (!state.moving || !turns.has(o.name)) turns.set(o.name, TURNS.reduce((best, t) => covers(t) < covers(best) ? t : best));
+    o.label = at(turns.get(o.name));
+  }
+  for (const o of out.supers) Object.assign(out, { left: Math.min(out.left, o.x - o.rx), right: Math.max(out.right, o.x + o.rx), top: Math.min(out.top, o.y - o.ry - 22), bottom: Math.max(out.bottom, o.y + o.ry + 22) });
   return out;
+}
+// The smallest upright oval around some boxes, with a little room.
+const TURNS = [0, -0.35, 0.35, -0.7, 0.7, Math.PI, -1.05, 1.05, Math.PI - 0.5, Math.PI + 0.5], turns = new Map(); // around the oval from the top, best first
+const TINTS = ['#ffe08a', '#8fd3ff', '#cbb2ff', '#a4f0b8', '#ffab99', '#8ff0e6'];
+function oval(boxes) {
+  const edge = (i, pick) => pick(...boxes.map((b) => b[i])), l = edge(0, Math.min), t = edge(1, Math.min), r = edge(2, Math.max), b = edge(3, Math.max), x = (l + r) / 2, y = (t + b) / 2;
+  let best;
+  for (let n = -8; n <= 8; n++) {
+    const wide = (r - l) / (b - t) * 1.15 ** n, ry = Math.max(...boxes.flatMap((c) => [c[0], c[2]].flatMap((p) => [c[1], c[3]].map((q) => Math.hypot((p - x) / wide, q - y)))));
+    if (!best || ry * ry * wide < best.ry * best.rx) best = { x, y, rx: ry * wide, ry };
+  }
+  return { x, y, rx: best.rx + 28, ry: best.ry + 28 };
 }
 // Until something has been dragged, the groups are stacked evenly on both sides.
 function spread(groups) {
   const sides = { '-1': [], 1: [] }, load = { '-1': 0, 1: 0 };
-  for (const g of groups) { const s = load[1] < load[-1] ? 1 : -1; sides[s].push(g); load[s] += g.items.length; }
+  // Groups in the same super group stay together, with room for its oval.
+  for (const [unit, inside] of Map.groupBy(groups, (g) => state.supers[g.name] ? 'super ' + state.supers[g.name] : g)) {
+    const s = load[1] < load[-1] ? 1 : -1;
+    for (const g of inside) { g.unit = unit; sides[s].push(g); load[s] += g.items.length; }
+  }
+  const near = groups.some((g) => state.supers[g.name]) ? NEAR + 80 : NEAR;
+  const gap = (g, before) => !before ? 0 : g.unit !== before.unit && (typeof g.unit === 'string' || typeof before.unit === 'string') ? GAP + 160 : GAP;
   for (const side of [-1, 1]) {
-    let y = -(load[side] * ROOM + GAP * Math.max(0, sides[side].length - 1)) / 2;
-    for (const g of sides[side]) { const tall = g.items.length * ROOM; g.x = side * NEAR; g.y = y + tall / 2; y += tall + GAP; }
+    const gaps = sides[side].map((g, i, all) => gap(g, all[i - 1]));
+    let y = -(load[side] * ROOM + gaps.reduce((a, b) => a + b, 0)) / 2;
+    sides[side].forEach((g, i) => { const tall = g.items.length * ROOM; y += gaps[i]; g.x = side * near; g.y = y + tall / 2; y += tall; });
   }
 }
 function nearest(xs, free) {
@@ -380,7 +436,12 @@ function drawMap() {
     const path = document.createElementNS(svg.namespaceURI, 'path');
     path.setAttribute('d', d); path.setAttribute('stroke', color); path.setAttribute('stroke-width', w); svg.append(path);
   }
-  $('world').replaceChildren(svg,
+  // Behind everything: a soft oval around each super group, the largest at the back.
+  const back = svg.cloneNode(), make = (tag, attrs, ...kids) => { const el = document.createElementNS(svg.namespaceURI, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); el.append(...kids); return el; };
+  [...L.supers].sort((a, b) => b.rx * b.ry - a.rx * a.ry).forEach((o, i) => back.append(
+    make('radialGradient', { id: 'oval' + i }, ...[[0, 0.07], [0.7, 0.17], [0.93, 0.34], [1, 0]].map(([offset, opacity]) => make('stop', { offset, 'stop-color': o.color, 'stop-opacity': opacity }))),
+    make('ellipse', { cx: o.x, cy: o.y, rx: o.rx, ry: o.ry, fill: `url(#oval${i})` })));
+  $('world').replaceChildren(back, svg,
     ...L.areas.map((a) => h('button', {
       type: 'button', className: 'area', 'data-k': 'area ' + a.name, 'aria-pressed': String(state.group === a.name), 'aria-label': `Edit group ${a.name}`, title: 'Click to edit, drag to move', style: { left: px(a.x - 64), top: px(a.cy - 26) },
       onclick: () => { Object.assign(state, CLOSED, { group: a.name, sel: null, part: null, none: true }); render(); $('panel').querySelector('input').select(); },
@@ -393,7 +454,11 @@ function drawMap() {
     }, !p.idea && h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, p.repo ? overall(p) : '–')),
       h('span', { className: 'words' }, h('b', null, p.name), about(p).map(([text, className]) => h('span', { className }, text))), badge(changes.status(p.id)))),
     ...L.twigs.map((t) => h('button', { type: 'button', className: 'twig', 'data-k': 'part ' + t.part.kind, 'aria-pressed': String(!state.group && !state.adding && !state.settings && state.part === t.part.kind), title: sel.repo ? `Add an issue to ${KIND[t.part.kind][0]}` : 'Attach a repo to add issues', onclick: () => startIssue(t.part.kind), style: { left: px(t.x + (t.side > 0 ? 156 : -346)), top: px(t.cy - 40) } },
-      h('span', null, h('span', null, KIND[t.part.kind][0]), h('span', null, sel.repo ? Math.round(share(t.part) * 100) + '%' : '–')), h('div', { className: `note${sel.status === 'waiting' && next(sel)?.kind === t.part.kind ? ' wait' : ''}` }, partNote(sel, t.part)), h('div', { className: 'bar', style: { background: bar(t.part) } }))));
+      h('span', null, h('span', null, KIND[t.part.kind][0]), h('span', null, sel.repo ? Math.round(share(t.part) * 100) + '%' : '–')), h('div', { className: `note${sel.status === 'waiting' && next(sel)?.kind === t.part.kind ? ' wait' : ''}` }, partNote(sel, t.part)), h('div', { className: 'bar', style: { background: bar(t.part) } }))),
+    ...L.supers.map((o) => h('button', {
+      type: 'button', className: 'super', 'data-k': 'super ' + o.name, 'aria-pressed': String(state.superGroup === o.name), 'aria-label': `Edit super group ${o.name}`, title: 'Click to edit, drag to move all its groups', style: { left: px(o.label[0]), top: px(o.label[1]), background: o.color },
+      onclick: () => { Object.assign(state, CLOSED, { superGroup: o.name, sel: null, part: null, none: true }); render(); $('panel').querySelector('input').select(); },
+    }, o.name, badge(changes.status('super ' + o.name)))));
   place();
 }
 
@@ -578,14 +643,33 @@ function groupForm(name) {
   return h('div', { className: 'stack' },
     h('form', { className: 'stack', onsubmit: submit(() => renameGroup(name, input.value)) },
       h('h2', null, 'Edit group'),
-      h('label', { className: 'field' }, 'Name', input = h('input', { required: true, maxLength: 40, value: name, autocomplete: 'off', 'data-k': 'group name' })),
+      h('label', { className: 'field' }, 'Name', input = h('input', { required: true, maxLength: 40, value: name, autocomplete: 'off', 'data-k': 'group name ' + name })),
       h('div', { className: 'group' }, h('button', { className: 'main' }, 'Rename'), h('button', { type: 'button', onclick: close }, 'Close'))),
+    h('label', { className: 'field' }, 'Super group', h('span', { className: 'soft small' }, 'Optional. Draws an oval around related groups. Type a new name to make one.'),
+      h('input', { value: state.supers[name] || '', list: 'supers', maxLength: 40, autocomplete: 'off', placeholder: 'None', 'data-k': 'move to super group ' + name,
+        onblur: (e) => { if (!drawing) putInSuper(name, e.target.value); }, onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } })),
+    h('datalist', { id: 'supers' }, [...new Set(Object.values(state.supers))].map((s) => h('option', { value: s }))),
     h('div', { className: 'group' }, h('button', { type: 'button', 'data-k': 'add here', onclick: () => startAdding(name) }, 'Add to this group')),
     h('div', { className: 'part' }, h('h3', null, 'In this group'), h('div', { className: 'soft small' }, 'To move one, type another group. A new name makes a new group.')),
     inside.map((p) => h('label', { className: 'field' }, p.name, h('input', { value: p.area, list: 'groups', maxLength: 40, autocomplete: 'off', 'data-k': 'move ' + p.id, 
       onblur: (e) => { if (!drawing) moveProject(p, e.target.value); }, onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } }))),
     h('div', { className: 'part' }, h('h3', null, 'Place on the map'), h('div', { className: 'soft small' }, 'Drag the group to move it with its projects, or drag a single project. ' + snapHint())),
     h('datalist', { id: 'groups' }, [...new Set(state.projects.map((p) => p.area))].map((a) => h('option', { value: a }))));
+}
+function superForm(name) {
+  let input;
+  return h('div', { className: 'stack' },
+    h('form', { className: 'stack', onsubmit: submit(() => renameSuper(name, input.value)) },
+      h('h2', null, 'Edit super group'),
+      h('label', { className: 'field' }, 'Name', input = h('input', { required: true, maxLength: 40, value: name, autocomplete: 'off', 'data-k': 'group name super ' + name })),
+      h('div', { className: 'group' }, h('button', { className: 'main' }, 'Rename'), h('button', { type: 'button', onclick: () => { state.superGroup = null; render(); } }, 'Close'))),
+    h('fieldset', null, h('legend', null, 'Groups in it'), L.areas.map((a) => h('label', { className: 'check' },
+      h('input', { type: 'checkbox', 'data-k': 'in super ' + a.name, checked: state.supers[a.name] === name, style: { accentColor: 'var(--mat)' }, onchange: (e) => putInSuper(a.name, e.target.checked ? name : '') }),
+      h('span', null, a.name, state.supers[a.name] && state.supers[a.name] !== name && h('span', { className: 'soft small' }, ` in ${state.supers[a.name]}`))))),
+    h('div', { className: 'part' }, h('h3', null, 'Place on the map'), h('div', { className: 'soft small' }, 'Drag its name to move all its groups together. ' + snapHint())),
+    h('div', { className: 'small' }, h('button', { type: 'button', className: 'plain', 'data-k': 'remove super', onclick: async () => {
+      if (await ask({ title: `Remove the super group ${name}?`, text: 'Its groups and projects stay where they are.', yes: 'Remove super group' })) renameSuper(name, '');
+    } }, 'Remove super group')));
 }
 const descriptionField = (hint, value, oninput) => h('label', { className: 'field' }, 'Description', h('span', { className: 'soft small' }, 'Optional. ' + hint),
   h('textarea', { rows: 3, maxLength: 2000, value, 'data-k': 'description', oninput }));
@@ -660,6 +744,7 @@ function drawPanel() {
           h('button', { type: 'button', className: 'main', disabled: !!state.busy, onclick: () => refresh() }, 'Try again'))
         : state.adding ? addForm()
           : state.projects.some((x) => x.area === state.group) ? groupForm(state.group)
+          : L.supers.some((o) => o.name === state.superGroup) ? superForm(state.superGroup)
           : p ? (p.idea ? ideaPanel(p) : details(p))
             : state.projects.length ? h('div', { className: 'stack' }, h('h2', null, 'Nothing selected'), h('div', null, 'Click a project or a group on the map to see it here. Double-click an empty spot to write down an idea.'))
             : h('div', { className: 'stack' }, h('h2', null, 'Start your map'), h('div', null, 'Add a project to see its issues and progress, or an idea you want to keep.'), h('button', { type: 'button', className: 'main', onclick: () => startAdding() }, 'Add to the map')));
@@ -682,7 +767,7 @@ function render() {
   // Start with the first project, unless the user chose to have none selected.
   if (!current()) state.sel = state.none ? null : state.projects[0]?.id ?? null;
   if (current()) { state.last = state.sel; state.none = false; }
-  const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' || was?.type === 'textarea' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' || key === 'group name' || key?.startsWith('move ') ? was.value : null;
+  const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' || was?.type === 'textarea' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' || key?.startsWith('group name ') || key?.startsWith('move ') ? was.value : null;
   drawing = true;
   try { drawTop(); drawMap(); if (!view.ready) { fit(); place(); view.ready = state.projects.length > 0; } drawPanel(); } finally { drawing = false; }
   const el = key && [...document.querySelectorAll('[data-k]')].find((x) => x.dataset.k === key);
@@ -744,10 +829,10 @@ $('map').addEventListener('pointerdown', (e) => {
     if (fingers.size > 1) return;
   }
   if (drag || e.button !== 0) return;
-  const key = e.target.closest('.area, .node')?.dataset.k;
-  const area = L.areas.find((a) => 'area ' + a.name === key), node = L.nodes.find((n) => 'node ' + n.p.id === key), thing = area || node;
+  const key = e.target.closest('.area, .node, .super')?.dataset.k;
+  const area = L.areas.find((a) => 'area ' + a.name === key), node = L.nodes.find((n) => 'node ' + n.p.id === key), sup = L.supers.find((o) => 'super ' + o.name === key), thing = area || node || sup;
   if ((!thing && e.target.closest('button')) || node?.p.unsaved) return;
-  drag = { id: e.pointerId, from: [e.clientX, e.clientY], view: [view.x, view.y], area, node, thing, moved: false, click: !thing && !e.target.closest('.twig, #legend, #zoom') };
+  drag = { id: e.pointerId, from: [e.clientX, e.clientY], view: [view.x, view.y], area, node, sup, thing, moved: false, click: !thing && !e.target.closest('.twig, #legend, #zoom') };
   if (!thing) { $('map').setPointerCapture(e.pointerId); $('world').classList.add('held'); }
 });
 $('map').addEventListener('pointermove', (e) => {
@@ -757,15 +842,20 @@ $('map').addEventListener('pointermove', (e) => {
     return;
   }
   if (e.pointerId !== drag?.id) return;
-  const dx = e.clientX - drag.from[0], dy = e.clientY - drag.from[1], { area, node, thing } = drag;
+  const dx = e.clientX - drag.from[0], dy = e.clientY - drag.from[1], { area, node, sup, thing } = drag;
   if (!drag.moved) {
     if (Math.hypot(dx, dy) <= 4) return;
     drag.moved = true;
     // Everything gets a fixed place at the first move, so the rest stays where it is and a group keeps its shape.
-    if (thing) { $('map').setPointerCapture(e.pointerId); $('map').classList.add('moving'); drag.pins = places([node ? node.g.name : area.name]); state.moving = structuredClone(drag.pins); }
+    if (thing) { $('map').setPointerCapture(e.pointerId); $('map').classList.add('moving'); drag.pins = places(sup ? sup.groups : [node ? node.g.name : area.name]); state.moving = structuredClone(drag.pins); }
   }
   if (!thing) { Object.assign(view, { x: drag.view[0] + dx, y: drag.view[1] + dy, auto: false }); return place(); }
   const step = e.shiftKey === state.snap ? 1 : GRID, snap = (n) => Math.max(-20000, Math.min(20000, Math.round(n / step) * step)) || 0;
+  if (sup) {
+    drag.by = [snap(dx / view.k), snap(dy / view.k)];
+    for (const g of sup.groups) state.moving.groups[g] = drag.pins.groups[g].map((v, i) => v + drag.by[i]);
+    return drawMap();
+  }
   const to = [snap(thing.x + dx / view.k), snap(thing.cy + dy / view.k)];
   if (area) state.moving.groups[area.name] = to;
   else { const [x, y] = drag.pins.groups[node.g.name]; state.moving.projects[node.p.id] = [to[0] - x, to[1] - y]; }
@@ -774,12 +864,14 @@ $('map').addEventListener('pointermove', (e) => {
 for (const type of ['pointerup', 'pointercancel']) $('map').addEventListener(type, (e) => {
   if (fingers.delete(e.pointerId) && !drag && !fingers.size) $('world').classList.remove('held');
   if (e.pointerId !== drag?.id) return;
-  const { area, node, thing, moved, click, pins } = drag, now = state.moving;
+  const { area, node, sup, by, thing, moved, click, pins } = drag, now = state.moving;
   drag = state.moving = null; $('world').classList.remove('held'); $('map').classList.remove('moving');
-  if (thing && moved) {
+  if (sup && moved) {
+    if (type === 'pointerup' && by?.some(Boolean)) { view.auto = false; moveSuper(sup.name, sup.groups, by, pins); } else render();
+  } else if (thing && moved) {
     const place = (from) => area ? from.groups[area.name] : from.projects[node.p.id], at = place(now);
     if (type === 'pointerup' && String(at) !== String(place(pins))) { view.auto = false; moveOnMap(area ? { group: area.name } : { project: node.p.id }, at, pins); } else render();
-  } else if (type === 'pointerup' && click && !moved && (state.sel !== null || state.group !== null)) { Object.assign(state, { sel: null, part: null, group: null, none: true }); render(); }
+  } else if (type === 'pointerup' && click && !moved && (state.sel !== null || state.group !== null || state.superGroup !== null)) { Object.assign(state, { sel: null, part: null, group: null, superGroup: null, none: true }); render(); }
 });
 // The Delete key works on the selected project or idea, but not while typing or with something else in the panel.
 addEventListener('keydown', (e) => {

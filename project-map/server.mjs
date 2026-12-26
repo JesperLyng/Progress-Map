@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { BASE, HOSTED, HOSTS, LISTEN, ORIGINS, PORT, SIGN_IN } from './config.mjs';
 import { KINDS, GitHubError, listRepos, readProjects, createIssue, setIssueDone, whoAmI, withIssue } from './github.mjs';
-import { addProject, changeProject, changeSettings, DEFAULT_GROUP, knownProjects, moveOnMap, placeAutomatically, readMap, removeProject, renameGroup, tryHome } from './map.mjs';
+import { addProject, changeProject, changeSettings, DEFAULT_GROUP, knownProjects, moveOnMap, placeAutomatically, readMap, removeProject, renameGroup, tryHome, putInSuperGroup, renameSuperGroup, moveSuperGroup } from './map.mjs';
 import { dropSavedToken, finishSignIn, hasSavedToken, identify, signOut, startSignIn, useToken } from './auth.mjs';
 import { homeOf, saveHome } from './store.mjs';
 
@@ -137,12 +137,24 @@ const routes = {
     return {};
   },
   'PATCH /api/positions': async (b, me) => {
+    if (b.superGroup !== undefined) {
+      need(b.superGroup && b.superGroup === groupText(b.superGroup) && isPlace(b.by), 'Those positions are not valid.');
+      await moveSuperGroup(me, b.superGroup, b.by, pinsFrom(b.pins));
+      return {};
+    }
     need((Number.isInteger(b.project) || (b.group && b.group === groupText(b.group))) && isPlace(b.at), 'Those positions are not valid.');
     await moveOnMap(me, { group: b.group, project: b.project, at: b.at, pins: pinsFrom(b.pins) });
     return {};
   },
   'DELETE /api/positions': async (b, me) => { await placeAutomatically(me); return {}; },
+  'PATCH /api/supergroups': async (b, me) => {
+    const name = groupText(b.name);
+    need(name, 'Give the super group a name.');
+    return { name: await renameSuperGroup(me, b.superGroup, name) };
+  },
+  'DELETE /api/supergroups': async (b, me) => { await renameSuperGroup(me, b.superGroup, ''); return {}; },
   'PATCH /api/groups': async (b, me) => {
+    if (b.superGroup !== undefined) return { superGroup: await putInSuperGroup(me, b.group, groupText(b.superGroup)) };
     const name = groupText(b.name);
     need(name, 'Give the group a name.');
     return { name: await renameGroup(me, b.group, name) };
