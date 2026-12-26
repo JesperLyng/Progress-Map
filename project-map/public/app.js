@@ -509,7 +509,7 @@ function drawTop() {
 }
 // From a part on the map: its issue form.
 function startIssue(kind) {
-  Object.assign(state, CLOSED, { part: kind }); render();
+  Object.assign(state, CLOSED, { part: kind, edit: null }); render();
   $('panel').querySelector('[data-k=draft]')?.focus();
 }
 // From a group, the project starts in that group, and Cancel goes back to it.
@@ -716,7 +716,7 @@ const kindChoice = (form, hint) => h('fieldset', null, h('legend', null, 'What d
 function projectName(p) {
   const edit = state.edit?.id === p.id ? state.edit : null;
   if (!edit) return h('div', { className: 'title' }, h('h2', null, p.name),
-    h('button', { type: 'button', 'data-k': 'edit', 'aria-label': `Edit ${p.name}`, onclick: () => { state.edit = { id: p.id, name: p.name, description: p.description, area: p.area, kinds: p.kinds }; render(); $('panel').querySelector('input').select(); } }, 'Edit'));
+    h('button', { type: 'button', 'data-k': 'edit', 'aria-label': `Edit ${p.name}`, onclick: () => { state.edit = { id: p.id, name: p.name, description: p.description, area: p.area, kinds: p.kinds }; render(); $('panel').querySelector('input').select(); $('panel').scrollTop = 0; } }, 'Edit'));
   const close = () => { state.edit = null; render(); $('panel').querySelector('[data-k=edit]')?.focus(); };
   return h('form', { className: 'stack', onkeydown: (e) => { if (e.key === 'Escape') close(); }, onsubmit: submit(async () => {
     if (!await changeKinds(p, edit.kinds)) return;
@@ -728,6 +728,7 @@ function projectName(p) {
     if (tidyName(edit.area) !== p.area) moveProject(p, edit.area);
     close();
   }) },
+    h('h2', null, p.idea ? 'Edit idea' : 'Edit project'),
     h('label', { className: 'field' }, p.idea ? 'Idea' : 'Project name', h('input', { required: true, maxLength: 80, value: edit.name, autocomplete: 'off', 'data-k': 'project name', oninput: (e) => { edit.name = e.target.value; } })),
     p.idea ? noteField(edit.description, (e) => { edit.description = e.target.value; }) : descriptionField(p.repo ? "Saved in your map. The repo's own description isn't changed." : '', edit.description, (e) => { edit.description = e.target.value; }),
     h('label', { className: 'field' }, 'Group', h('select', { 'data-k': 'project group', onchange: (e) => {
@@ -744,8 +745,8 @@ function ideaPanel(p) {
   const f = state.serious?.id === p.id ? state.serious : state.serious = { id: p.id, kinds: ['code'] };
   return h('div', { className: 'stack' },
     h('div', null, projectName(p), h('div', { className: 'soft' }, 'Idea ', badge(changes.status(p.id)))),
-    state.edit?.id !== p.id && (p.description ? h('div', { className: 'about' }, p.description) : h('div', { className: 'soft' }, 'No note yet. Use Edit to write one.')),
-    state.edit?.id !== p.id && h('form', { className: 'stack foot', onsubmit: submit(() => becomeProject(p, f.kinds)) }, h('h3', null, 'Getting serious?'),
+    p.description ? h('div', { className: 'about' }, p.description) : h('div', { className: 'soft' }, 'No note yet. Use Edit to write one.'),
+    h('form', { className: 'stack foot', onsubmit: submit(() => becomeProject(p, f.kinds)) }, h('h3', null, 'Getting serious?'),
       kindChoice(f, f.kinds.length ? 'It keeps its note and its place. You can attach a repo afterwards.' : 'Choose at least one.'),
       h('div', { className: 'group' }, h('button', { className: 'main', disabled: !f.kinds.length }, 'Turn into project'))));
 }
@@ -758,7 +759,7 @@ function details(p) {
     h('span', null, h('label', { htmlFor: 'i' + i.number }, i.title), ' ', i.unsaved ? h('span', { className: 'soft' }, 'Saving…') : h('a', { href: i.url, target: '_blank', rel: 'noreferrer' }, '#' + i.number)));
   return h('div', { className: 'stack' },
     h('div', null, projectName(p), p.url && p.repo ? h('a', { href: p.url, target: '_blank', rel: 'noreferrer' }, p.repo) : p.repo || h('span', { className: 'soft' }, 'Issues are in ', h('a', { href: shared(p), target: '_blank', rel: 'noreferrer' }, state.home)), h('div', { className: 'soft' }, ago(p.touched), ' ', badge(changes.status(p.id)))),
-    p.description && state.edit?.id !== p.id && h('div', { className: 'about' }, p.description),
+    p.description && h('div', { className: 'about' }, p.description),
     p.error && h('div', { className: 'words' }, h('span', { className: 'wait', style: { display: 'block' } }, p.error)),
     h('div', { className: 'group', role: 'group', 'aria-label': 'Status' }, Object.entries(STATUS).map(([id, label]) => h('button', { type: 'button', 'data-k': 'status ' + id, 'aria-pressed': String(p.status === id), onclick: () => { if (p.status !== id) change(p, { status: id }, `set ${p.name} to ${label}`); } }, label))),
     n && !n.unsaved && h('label', { className: 'field' }, p.status === 'waiting' ? 'Waiting for' : 'Next step',
@@ -788,6 +789,7 @@ function drawPanel() {
         : state.adding ? addForm()
           : state.projects.some((x) => x.area === state.group) ? groupForm(state.group)
           : L.supers.some((o) => o.name === state.superGroup) ? superForm(state.superGroup)
+          : p && state.edit?.id === p.id ? projectName(p) // editing takes over the panel
           : p ? (p.idea ? ideaPanel(p) : details(p))
             : state.projects.length ? h('div', { className: 'stack' }, h('h2', null, 'Nothing selected'), h('div', null, 'Click a project or a group on the map to see it here. Double-click an empty spot to write down an idea.'))
             : h('div', { className: 'stack' }, h('h2', null, 'Start your map'), h('div', null, 'Add a project to see its issues and progress, or an idea you want to keep.'), h('button', { type: 'button', className: 'main', onclick: () => startAdding() }, 'Add to the map')));
