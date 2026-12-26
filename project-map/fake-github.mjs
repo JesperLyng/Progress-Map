@@ -10,7 +10,7 @@ export function fakeGitHub(port = 0) {
     'you/garden-shed': [issue(1, 'Lay the base', null, true), issue(2, 'Fit the roof <b>in dry weather</b>')],
   };
   repos['you/ProgressMapData'] = [];
-  const labels = {}, log = [], about = { 'you/recipe-box': 'All our recipes' }, files = {}, hidden = { noAdmin: false, noContents: false, public: false, delay: 0, fail: false };
+  const labels = {}, log = [], about = { 'you/recipe-box': 'All our recipes' }, files = {}, hidden = { noContents: false, public: false, delay: 0, fail: false };
   const node = (i) => ({ number: i.number, title: i.title, url: i.html_url, updatedAt: i.updatedAt, labels: { nodes: i.labels } });
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
@@ -36,7 +36,6 @@ export function fakeGitHub(port = 0) {
       return send(200, { data });
     }
     const named = url.match(/^\/repos\/([^/]+\/[^/]+)$/)?.[1];
-    if (named && req.method === 'PATCH') { if (hidden.noAdmin) return send(403, { message: 'Resource not accessible by personal access token' }); about[named] = b.description; return send(200, b); }
     if (named) return repos[named] ? send(200, { private: !hidden.public, has_issues: true }) : send(404, { message: 'Not Found' });
     const [, holder, name] = url.match(/^\/repos\/([^/]+\/[^/]+)\/contents\/(.+)$/) || [];
     if (name) {

@@ -8,7 +8,7 @@ const API = process.env.GITHUB_API || 'https://api.github.com';
 const BATCH = 20;
 
 export class GitHubError extends Error {
-  constructor(message, status = 502, code) { super(message); this.status = status; this.code = code; }
+  constructor(message, status = 502) { super(message); this.status = status; }
 }
 
 export async function call(token, method, path, body) {
@@ -52,7 +52,7 @@ function repoQuery(i) {
   const counts = Object.entries(KINDS).map(([k, { label }]) =>
     `${k}Open: issues(states: OPEN, labels: ["${label}"]) { totalCount } ${k}Closed: issues(states: CLOSED, labels: ["${label}"]) { totalCount }`).join('\n');
   return `r${i}: repository(owner: $o${i}, name: $n${i}) {
-    url description isPrivate pushedAt hasIssuesEnabled
+    url description pushedAt hasIssuesEnabled
     open: issues(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: ASC }) { totalCount nodes { ${FIELDS} } }
     closed: issues(states: CLOSED, first: 10, orderBy: { field: UPDATED_AT, direction: DESC }) { totalCount nodes { ${FIELDS} } }
     ${counts}
@@ -60,7 +60,7 @@ function repoQuery(i) {
 }
 
 // Issues without one of the project's other labels belong to its first part.
-function shape(project, repo, inMap) {
+function shape(project, repo) {
   const [main, ...others] = project.kinds;
   const kindOf = (issue) => {
     const names = issue.labels.nodes.map((l) => l.name.toLowerCase());
@@ -72,15 +72,15 @@ function shape(project, repo, inMap) {
   parts.unshift({ kind: main, open: rest('open'), closed: rest('closed') });
   const touched = [repo.pushedAt, ...repo.open.nodes.concat(repo.closed.nodes).map((i) => i.updatedAt)].filter(Boolean).sort().pop() || null;
   return {
-    url: repo.url, description: (inMap && project.note !== null ? project.note : repo.description || project.note) || '', isPrivate: repo.isPrivate, touched, parts,
+    url: repo.url, description: project.note ?? repo.description ?? '', touched, parts,
     issues: [...repo.open.nodes.map(issue(false)), ...repo.closed.nodes.map(issue(true))],
     error: repo.hasIssuesEnabled ? null : 'Issues are turned off in this repo. Turn them on in its GitHub settings.',
   };
 }
 
-const empty = (p, error) => ({ url: null, description: p.note || '', isPrivate: true, touched: null, parts: p.kinds.map((kind) => ({ kind, open: 0, closed: 0 })), issues: [], error });
+const empty = (p, error) => ({ url: null, description: p.note || '', touched: null, parts: p.kinds.map((kind) => ({ kind, open: 0, closed: 0 })), issues: [], error });
 
-export async function readProjects(token, all, inMap) { // inMap: the map's own description wins over the repo's
+export async function readProjects(token, all) {
   const read = new Map(), projects = all.filter((p) => p.repo);
   for (let at = 0; at < projects.length; at += BATCH) {
     const group = projects.slice(at, at + BATCH), variables = {};
@@ -90,7 +90,7 @@ export async function readProjects(token, all, inMap) { // inMap: the map's own 
     if (!data) throw new GitHubError(`GitHub answered with an error: ${errors?.[0]?.message || 'no data'}`);
     group.forEach((p, i) => {
       const repo = data[`r${i}`];
-      read.set(p, repo ? shape(p, repo, inMap) : empty(p, "GitHub can't find this repo, or your token doesn't include it."));
+      read.set(p, repo ? shape(p, repo) : empty(p, "GitHub can't find this repo, or your token doesn't include it."));
     });
   }
   return all.map((p) => ({ ...p, ...(read.get(p) || empty(p, null)) }));
@@ -99,12 +99,6 @@ export async function readProjects(token, all, inMap) { // inMap: the map's own 
 // GitHub answers 422 when the label is already there, which is fine.
 export const ensureLabel = (token, repo, name, color) =>
   call(token, 'POST', `/repos/${repo}/labels`, { name, color }).catch((e) => { if (e.status !== 422) throw e; });
-
-export const setDescription = (token, repo, description) =>
-  call(token, 'PATCH', `/repos/${repo}`, { description }).catch((e) => {
-    if (e.status === 403) throw new GitHubError("Your token can't change repo descriptions. That needs the Administration permission with read and write access.", 403, 'descriptions-refused');
-    throw e;
-  });
 
 export async function createIssue(token, project, title, kind) {
   const labels = [];

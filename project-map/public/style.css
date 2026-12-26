@@ -69,10 +69,10 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 .field{display:flex;flex-direction:column;gap:4px;font-weight:500}
 .check{display:flex;align-items:center;gap:10px;min-height:44px}
 .check span{overflow-wrap:anywhere}
+.hint{display:block}.check:has(.hint){align-items:flex-start;padding:6px 0}.check:has(.hint) input{margin-top:1px}
 .part{display:flex;flex-direction:column;gap:6px}
 .new{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
 .new input,.new input+button{grid-column:1/-1}
-.foot{border-top:1px solid #cbd6d1;padding-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:0 16px}
 ol{margin:0;padding-left:22px;display:grid;gap:8px}
 @media (min-width:901px){body{height:100vh}main{flex:1;min-height:0;flex-wrap:nowrap}#map{min-height:0}#panel{flex:0 0 360px;overflow-y:auto}}
 @media (prefers-reduced-motion:reduce){#world,#map{transition:none}}

@@ -1,8 +1,8 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { KINDS, GitHubError, whoAmI, listRepos, readProjects, createIssue, setDescription, setIssueDone, withIssue } from './github.mjs';
-import { addProject, changeProject, DEFAULT_GROUP, descriptionsInMap, forgetMap, groupPositions, isDataRepo, keepDescriptionsIn, knownProjects, moveOnMap, placeAutomatically, projectPositions, readMap, removeProject, renameGroup } from './map.mjs';
+import { KINDS, GitHubError, whoAmI, listRepos, readProjects, createIssue, setIssueDone, withIssue } from './github.mjs';
+import { addProject, changeProject, changeSettings, DEFAULT_GROUP, forgetMap, groupPositions, isDataRepo, knownProjects, moveOnMap, placeAutomatically, projectPositions, readMap, removeProject, renameGroup, snaps } from './map.mjs';
 import { forgetToken, loadToken, saveToken } from './store.mjs';
 
 const PORT = Number(process.env.PORT) || 4780;
@@ -34,14 +34,7 @@ async function find(id) {
   need(project, "That project isn't on the map any more. Refresh to see the current ones.");
   return project;
 }
-const live = async (project) => (await readProjects(token, [project], descriptionsInMap()))[0];
-// Saves a description in the right place and returns what the map should hold.
-async function saveDescription(project, description) {
-  if (!project.repo) return description || null;
-  if (descriptionsInMap()) return description;
-  await setDescription(token, project.repo, description);
-  return null;
-}
+const live = async (project) => (await readProjects(token, [project]))[0];
 // The write has already worked here, so a failed read must not look like a failed save.
 async function after(project, issue, kind, done) {
   const read = await live(project).catch(() => null);
@@ -57,7 +50,7 @@ const routes = {
       if (e.status === 409) return { connected: true, login, projects: [], problem: e.message }; // the data repo needs attention
       throw e;
     }
-    return { connected: true, login, settings: { descriptions: descriptionsInMap() ? 'map' : 'repo', positions: groupPositions(), offsets: projectPositions() }, projects: await readProjects(token, projects, descriptionsInMap()), fetchedAt: new Date().toISOString() };
+    return { connected: true, login, settings: { snap: snaps(), positions: groupPositions(), offsets: projectPositions() }, projects: await readProjects(token, projects), fetchedAt: new Date().toISOString() };
   },
   'POST /api/token': async (b) => {
     const candidate = text(b.token, 500);
@@ -79,15 +72,9 @@ const routes = {
     const kinds = Object.keys(KINDS).filter((k) => b.kinds?.includes(k));
     need(kinds.length, 'Choose at least one part.');
     const description = describe(b.description);
-    const project = { repo, note: null, name, area: groupText(b.area) || DEFAULT_GROUP, kinds, status: 'moving', next: null };
-    await knownProjects(token, await me()); // the settings come with it
+    const project = { repo, note: description || null, name, area: groupText(b.area) || DEFAULT_GROUP, kinds, status: 'moving', next: null };
     const read = await live(project);
     need(!repo || read.url, read.error);
-    if (description) {
-      if (b.keepInMap) await keepDescriptionsIn(token, login, 'map');
-      project.note = await saveDescription(project, description);
-      read.description = description;
-    }
     return { project: { ...read, ...await addProject(token, await me(), project) } };
   },
   'POST /api/projects/repo': async (b) => {
@@ -96,15 +83,10 @@ const routes = {
     need(!project.repo, 'This project already has a repo.');
     const read = await live({ ...project, repo });
     need(read.url, read.error);
-    // Hand the description over, unless the repo already has its own.
-    let { note } = project, warning, code;
-    if (note && !descriptionsInMap() && read.description === note) {
-      try { await setDescription(token, repo, note); note = null; } catch (e) { code = e.code; warning = `The repo is attached, but its description wasn't saved to GitHub. ${e.message}`; }
-    }
-    return { project: { ...read, ...await changeProject(token, login, project.id, { repo, note }) }, warning, code };
+    return { project: { ...read, ...await changeProject(token, login, project.id, { repo }) } };
   },
   'PATCH /api/projects': async (b) => {
-    const project = await find(b.id), fields = {}, shown = {};
+    const project = await find(b.id), fields = {};
     if (STATUSES.includes(b.status)) fields.status = b.status;
     if (Number.isInteger(b.next)) fields.next = b.next;
     if (b.name !== undefined) { fields.name = text(b.name, 80); need(fields.name, 'Give the project a name.'); }
@@ -115,27 +97,24 @@ const routes = {
       fields.kinds = [...project.kinds.filter((k) => wanted.includes(k)), ...wanted.filter((k) => !project.kinds.includes(k))]; // the first one stays first
     }
     if (b.description !== undefined) {
-      shown.description = describe(b.description);
-      if (b.keepInMap) await keepDescriptionsIn(token, login, 'map');
-      const note = await saveDescription(project, shown.description);
-      if (note !== project.note) fields.note = note;
+      const description = describe(b.description);
+      fields.note = description || !project.repo ? description || null : ''; // cleared on purpose, so the repo's own doesn't show
     }
     if (b.at) need(isPlace(b.at), 'Those positions are not valid.');
     const pins = b.at && pinsFrom(b.pins);
-    const changed = Object.keys(fields).length;
-    need(changed || b.description !== undefined, 'There is nothing to change.');
-    const saved = changed ? await changeProject(token, login, project.id, fields, b.at, pins) : null;
+    need(Object.keys(fields).length, 'There is nothing to change.');
+    const saved = await changeProject(token, login, project.id, fields, b.at, pins);
     // Other categories mean another count of the same issues, so read them again.
     const read = fields.kinds && saved.repo ? await live(saved).catch(() => null) : null;
-    return { fields: { ...saved, ...shown }, project: read && !read.error ? read : null };
+    return { fields: { ...saved, ...(fields.note !== undefined && { description: fields.note || '' }) }, project: read && !read.error ? read : null };
   },
   'DELETE /api/projects': async (b) => {
     await removeProject(token, await me(), b.id);
     return {};
   },
   'PATCH /api/settings': async (b) => {
-    need(['map', 'repo'].includes(b.descriptions), 'Choose where to keep descriptions.');
-    await keepDescriptionsIn(token, await me(), b.descriptions);
+    need(typeof b.snap === 'boolean', 'Choose whether to snap to the grid.');
+    await changeSettings(token, await me(), { snap: b.snap });
     return {};
   },
   'PATCH /api/positions': async (b) => {
@@ -205,6 +184,6 @@ http.createServer(async (req, res) => {
     json(200, await routes[key](req.method === 'GET' ? {} : await body(req)));
   } catch (e) {
     if (!(e instanceof GitHubError)) console.error(e);
-    json(e instanceof GitHubError ? e.status : 500, { code: e instanceof GitHubError ? e.code : undefined, error: e instanceof GitHubError ? e.message : 'Something went wrong in the app. The window it runs in shows the details.' });
+    json(e instanceof GitHubError ? e.status : 500, { error: e instanceof GitHubError ? e.message : 'Something went wrong in the app. The window it runs in shows the details.' });
   }
 }).listen(PORT, '127.0.0.1', () => console.log(`Progress Map: http://localhost:${PORT}`));

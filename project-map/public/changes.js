@@ -21,7 +21,7 @@ export function createChanges(changed) {
       setTimeout(() => { for (const r of change.keys) if (recent.get(r) === mark) recent.delete(r); changed(); }, SHOW_SAVED);
     }, (error) => {
       waiting = waiting.filter((c) => c !== change);
-      failures.push({ change, message: error.message, code: error.code });
+      failures.push({ change, message: error.message });
       change.failed?.(error);
     }).then(changed);
     if (change.all) { last.clear(); barrier = save; } else for (const r of change.keys) last.set(r, save);

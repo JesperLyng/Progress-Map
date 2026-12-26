@@ -45,9 +45,7 @@ test('the project list is kept on GitHub, not on this computer', async () => {
   assert.deepEqual({ repo, name, area, kinds, status, next }, FIRST);
   assert.equal(gh.files[FILE], `{
   "version": 1,
-  "settings": {
-    "descriptions": "repo"
-  },
+  "settings": {},
   "groups": [
     {
       "name": "Web and apps"
@@ -175,6 +173,12 @@ test('a category can be removed and added back without touching its issues', asy
   byHand((d) => { d.projects.find((p) => p.id === id).parts = ['code', 'electronics', 'build']; });
   assert.deepEqual(counts((await api('GET', 'map')).projects.find((p) => p.id === id)), counts(was));
 });
+test('snapping to the grid is on until it is turned off', async () => {
+  const snap = async () => (await api('GET', 'map')).settings.snap;
+  assert.equal(await snap(), true);
+  for (const on of [false, true]) { assert.equal((await api('PATCH', 'settings', { snap: on })).status, 200); assert.equal(await snap(), on); }
+  for (const bad of [{}, { snap: 'no' }, { snap: null }]) assert.equal((await api('PATCH', 'settings', bad)).status, 400, JSON.stringify(bad));
+});
 test('other websites cannot use it', async () => {
   const before = gh.log.length, body = { id: await idOf(repo), title: 'x', kind: 'code' };
   assert.equal((await api('POST', 'issues', body, { 'Content-Type': 'application/json', Origin: 'https://evil.example' })).status, 403);
@@ -219,51 +223,34 @@ test('a project can be renamed without touching its repo', async () => {
   const p = (await api('GET', 'map')).projects.find((x) => x.id === id);
   assert.deepEqual([p.name, p.repo, entry(id).name], ['Glass house', repo, 'Glass house']);
 });
-test('a description lives in the repo, or with the project until there is one', async () => {
-  gh.repos['you/plain'] = []; gh.repos['you/own'] = []; gh.about['you/own'] = 'Has its own';
-  const get = async (id) => (await api('GET', 'map')).projects.find((p) => p.id === id);
+test('descriptions are saved in the map and never on GitHub', async () => {
+  gh.repos['you/own'] = []; gh.about['you/own'] = 'Has its own'; gh.repos['you/other'] = []; gh.about['you/other'] = 'Other';
+  const shown = async (id) => (await api('GET', 'map')).projects.find((p) => p.id === id).description;
   const make = async (fields) => (await api('POST', 'projects', { area: 'House', kinds: ['build'], ...fields })).project;
 
   const a = await make({ name: 'A', description: ' Two\nlines ' });
-  assert.deepEqual([a.description, (await get(a.id)).description], ['Two lines', 'Two lines']);
-  assert.equal(entry(a.id).description, 'Two lines');
-  await api('POST', 'projects/repo', { id: a.id, repo: 'you/plain' });
-  assert.deepEqual([gh.about['you/plain'], (await get(a.id)).description], ['Two lines', 'Two lines']);
-  assert.equal('description' in entry(a.id), false);
-  assert.equal((await api('PATCH', 'projects', { id: a.id, description: '' })).fields.description, '');
-  assert.deepEqual([gh.about['you/plain'], (await get(a.id)).description], ['', '']);
+  assert.deepEqual([a.description, await shown(a.id), entry(a.id).description], ['Two lines', 'Two lines', 'Two lines']);
+  assert.equal((await api('POST', 'projects/repo', { id: a.id, repo: 'you/other' })).project.description, 'Two lines'); // stays when a repo is attached
 
-  const b = await make({ name: 'B', description: 'Mine' });
-  assert.equal((await api('POST', 'projects/repo', { id: b.id, repo: 'you/own' })).project.description, 'Has its own');
-  assert.equal(gh.about['you/own'], 'Has its own');
+  const b = await make({ repo: 'you/own' });
+  assert.deepEqual([b.description, 'description' in entry(b.id)], ['Has its own', false]); // the repo's own shows until one is written
+  assert.equal((await api('PATCH', 'projects', { id: b.id, description: 'Mine' })).fields.description, 'Mine');
+  assert.deepEqual([await shown(b.id), entry(b.id).description], ['Mine', 'Mine']);
+  assert.equal((await api('PATCH', 'projects', { id: b.id, description: '' })).fields.description, '');
+  assert.equal(await shown(b.id), ''); // cleared, so the repo's doesn't come back
 
-  gh.hidden.noAdmin = true;
-  assert.match((await api('PATCH', 'projects', { id: a.id, description: 'x' })).error, /Administration/);
-  gh.repos['you/late'] = [];
-  const c = await make({ name: 'C', description: 'Kept' });
-  const late = await api('POST', 'projects/repo', { id: c.id, repo: 'you/late' });
-  assert.match(late.warning, /Administration/);
-  assert.deepEqual([late.project.repo, (await get(c.id)).description], ['you/late', 'Kept']);
-  gh.hidden.noAdmin = false;
+  const c = await make({ name: 'C', description: 'x' });
+  await api('PATCH', 'projects', { id: c.id, description: '' });
+  assert.equal('description' in entry(c.id), false);
+  assert.equal((await api('POST', 'projects/repo', { id: c.id, repo: 'you/mapped' })).status, 400); // no such repo
+  assert.deepEqual([gh.about['you/own'], gh.about['you/other']], ['Has its own', 'Other']);
+  assert.equal(gh.log.some(([m, url]) => m === 'PATCH' && !url.includes('/issues/')), false);
 });
-test('descriptions can be kept in the map instead, from then on', async () => {
-  const map = async () => api('GET', 'map'), get = async (id) => (await map()).projects.find((p) => p.id === id);
-  gh.repos['you/mapped'] = []; gh.about['you/mapped'] = 'On the repo';
-  const { id } = (await api('POST', 'projects', { repo: 'you/mapped', area: 'House', kinds: ['build'] })).project;
-  gh.hidden.noAdmin = true;
-  const no = await api('PATCH', 'projects', { id, description: 'In the map' });
-  assert.deepEqual([no.status, no.code, (await map()).settings.descriptions], [403, 'descriptions-refused', 'repo']);
-  assert.equal((await api('PATCH', 'projects', { id, description: 'In the map', keepInMap: true })).status, 200);
-  await stop(); await start(); // the choice is remembered
-  assert.deepEqual([(await map()).settings.descriptions, (await get(id)).description, gh.about['you/mapped']], ['map', 'In the map', 'On the repo']);
-  await api('PATCH', 'projects', { id, description: '' });
-  assert.equal((await get(id)).description, ''); // cleared, so the repo's doesn't come back
-  gh.repos['you/mapped2'] = [];
-  assert.equal((await api('POST', 'projects', { repo: 'you/mapped2', area: 'House', kinds: ['build'], description: 'New' })).project.description, 'New');
-  gh.hidden.noAdmin = false;
-  await api('PATCH', 'settings', { descriptions: 'repo' });
-  await api('PATCH', 'projects', { id, description: 'Back on the repo' });
-  assert.deepEqual([gh.about['you/mapped'], (await get(id)).description], ['Back on the repo', 'Back on the repo']);
+test('the old choice of where to save descriptions is dropped from the file', async () => {
+  byHand((d) => { d.settings = { descriptions: 'repo', mine: 1 }; });
+  assert.equal((await api('GET', 'map')).connected, true);
+  await api('PATCH', 'settings', { snap: true });
+  assert.deepEqual(saved().settings, { mine: 1, snap: true });
 });
 test('groups and projects stay where they are dragged', async () => {
   const settings = async () => (await api('GET', 'map')).settings, none = { groups: {}, projects: {} };
@@ -278,7 +265,7 @@ test('groups and projects stay where they are dragged', async () => {
   await stop(); await start();
   assert.deepEqual((({ positions, offsets }) => [positions, offsets])(await settings()), [{ [area]: [200, -120], House: [-160, 0] }, { ...at, [a.id]: [40, 80] }]);
 
-  await api('PATCH', 'settings', { descriptions: 'map' }); // other settings leave them alone
+  await api('PATCH', 'settings', { snap: false }); // other settings leave them alone
   await api('PATCH', 'groups', { group: 'House', name: 'Moved group' });
   assert.deepEqual([(await settings()).positions['Moved group'], (await settings()).offsets[a.id]], [[-160, 0], [40, 80]]);
   // Into another group: a place of its own if one is given, otherwise none.
@@ -297,7 +284,7 @@ test('groups and projects stay where they are dragged', async () => {
   assert.equal(gh.log.length, writes);
   await api('DELETE', 'positions', {});
   assert.doesNotMatch(gh.files[FILE], /position/);
-  assert.equal(saved().settings.descriptions, 'map');
+  assert.equal(saved().settings.snap, false);
 });
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };

@@ -20,11 +20,13 @@ The map reads GitHub when the page loads and when you press Refresh.
 
 Every save is a commit, so the history of `map.json` shows what changed, and you can go back. You can edit the file on GitHub, then press Refresh. The app keeps anything in it that it doesn't know. If the file was changed elsewhere, the app makes its change to the newest version.
 
-- **`settings.descriptions`:** `repo` saves descriptions to each GitHub repo, and is the default. `map` keeps them in this file instead. The app offers to switch when the token isn't allowed to change a repo's description.
+- **`settings.snap`:** `false` turns off snapping to the grid.
 - **`groups`:** `position` says how far right of and below the middle a group is. Until you first drag something there are none, and the app places the groups itself.
-- **`projects`:** `position` says how far right of and below the middle of its group a project is. It's only there in groups where you've dragged a project; otherwise the projects are stacked beside the group. `parts` lists what the project involves, main part first. `repo` is `null` until you attach one. `nextIssue` is the number of the chosen issue. `description` is only there when the map keeps it.
+- **`projects`:** `position` says how far right of and below the middle of its group a project is. It's only there in groups where you've dragged a project; otherwise the projects are stacked beside the group. `parts` lists what the project involves, main part first. `repo` is `null` until you attach one. `nextIssue` is the number of the chosen issue. `description` is what you wrote in the app. Without it, the app shows the repo's own description, which it never changes.
 
 Drag a group on the map to move it with its projects, or drag a single project. They snap to the grid, unless you hold Shift.
+
+The Settings button is where you turn snapping off, let the app place everything again, change the token or disconnect. Snapping is saved in the map file, so it follows you to other computers.
 
 If there is no `map.json`, the map starts empty, and adding a project creates the file.
 
@@ -38,7 +40,6 @@ To remove or add a part, use Edit on the project. Its issues and their labels ar
 
 - **Issues, read and write:** for the issues in your projects.
 - **Contents, read and write:** for `map.json`. GitHub gives a token the same permissions in every repo it covers, so it can also change the code there.
-- **Administration, read and write:** only needed to save descriptions to the repos, because they're a repo setting. It also allows changing other settings and deleting the repos the token covers.
 
 ## Tests
 

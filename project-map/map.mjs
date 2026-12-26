@@ -1,5 +1,5 @@
 // The map lives in one file, map.json, in a private GitHub repo. Every save is a commit there.
-//   settings: { descriptions }   groups: [{ name, position? }]
+//   settings: { snap? }   groups: [{ name, position? }]
 //   projects: [{ id, name, description?, group, position?, status, repo, parts, nextIssue }]
 // A group's position is counted from the middle of the map, a project's from the middle of its group.
 // Anything else in the file is left alone.
@@ -12,7 +12,7 @@ export const DEFAULT_GROUP = 'Other';
 let file = null; // { path, sha, data }
 export const forgetMap = () => { file = null; };
 export const isDataRepo = (name) => name.split('/')[1]?.toLowerCase() === DATA_REPO.toLowerCase();
-export const descriptionsInMap = () => file?.data.settings.descriptions === 'map';
+export const snaps = () => file?.data.settings.snap !== false;
 export const groupPositions = () => Object.fromEntries((file?.data.groups || []).filter((g) => isPosition(g.position)).map((g) => [g.name, g.position.map(Math.round)]));
 
 export const projectPositions = () => Object.fromEntries((file?.data.projects || []).filter((p) => isPosition(p.position)).map((p) => [p.id, p.position.map(Math.round)]));
@@ -21,7 +21,7 @@ const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isPosition = (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
 
-// What the app works with. note: the description if the map keeps it, otherwise null.
+// What the app works with. note: the description written here, or null to show the repo's own.
 function toProject(p) {
   const kinds = [...new Set(Array.isArray(p.parts) ? p.parts : [])].filter((k) => Object.hasOwn(KINDS, k));
   return {
@@ -51,7 +51,8 @@ function parse(text) {
 function complete(data) {
   const { version, settings, groups, projects, ...others } = data, ids = new Set();
   for (const p of projects) { if (!Number.isInteger(p.id) || ids.has(p.id)) p.id = Math.max(0, ...projects.map((x) => Number.isInteger(x.id) ? x.id : 0)) + 1; ids.add(p.id); }
-  return { version: VERSION, settings: { descriptions: 'repo', ...(isObject(settings) && settings) }, groups: Array.isArray(groups) ? groups.filter((g) => isObject(g) && typeof g.name === 'string') : [], projects, ...others };
+  const { descriptions, ...kept } = isObject(settings) ? settings : {}; // descriptions: an old choice that no longer exists
+  return { version: VERSION, settings: kept, groups: Array.isArray(groups) ? groups.filter((g) => isObject(g) && typeof g.name === 'string') : [], projects, ...others };
 }
 // The groups are the ones that have projects.
 function tidyGroups(data) {
@@ -170,7 +171,7 @@ export const placeAutomatically = (token, login) => edit(token, login, (data) =>
   for (const x of [...data.groups, ...data.projects]) delete x.position;
   return ['Place everything automatically'];
 });
-export const keepDescriptionsIn = (token, login, where) => edit(token, login, (data) => {
-  data.settings.descriptions = where;
-  return [where === 'map' ? 'Keep descriptions in the map' : 'Save descriptions to the repos'];
+export const changeSettings = (token, login, fields) => edit(token, login, (data) => {
+  Object.assign(data.settings, fields);
+  return [`Turn ${fields.snap ? 'on' : 'off'} snapping to the grid`];
 });
