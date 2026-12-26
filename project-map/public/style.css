@@ -31,10 +31,10 @@ fieldset{margin:0;padding:0;border:0}legend{padding:0;font-weight:500}
 .badge.failed{background:#a3300f;color:#fff}
 .node .badge{position:absolute;right:8px;top:-12px}
 main{flex:1 0 auto;display:flex;flex-wrap:wrap}
-#map{flex:999 1 560px;min-width:0;min-height:640px;position:relative;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;cursor:grab;background:linear-gradient(#2a5a51 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,#2a5a51 1px,transparent 1px) 0 0/40px 40px,var(--mat)}
+#map{flex:999 1 560px;min-width:0;min-height:640px;position:relative;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;cursor:grab;transition:background-position .35s ease,background-size .35s ease;background:linear-gradient(#2a5a51 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,#2a5a51 1px,transparent 1px) 0 0/40px 40px,var(--mat)}
 #panel{flex:1 1 340px;min-width:0;padding:24px}
 #world{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;transition:transform .35s ease}
-#world.held{transition:none}
+#world.held,#map:has(.held){transition:none}
 #world>*{position:absolute}
 #world svg{left:0;top:0;overflow:visible;fill:none;stroke-linecap:round}
 .hub{left:-58px;top:-58px;width:116px;height:116px;border-radius:50%;display:grid;place-items:center;text-align:center;background:var(--mark);font:700 22px/1.1 'Barlow Semi Condensed',Barlow,sans-serif}
@@ -71,4 +71,4 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 .foot{border-top:1px solid #cbd6d1;padding-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:0 16px}
 ol{margin:0;padding-left:22px;display:grid;gap:8px}
 @media (min-width:901px){body{height:100vh}main{flex:1;min-height:0;flex-wrap:nowrap}#map{min-height:0}#panel{flex:0 0 360px;overflow-y:auto}}
-@media (prefers-reduced-motion:reduce){#world{transition:none}}
+@media (prefers-reduced-motion:reduce){#world,#map{transition:none}}

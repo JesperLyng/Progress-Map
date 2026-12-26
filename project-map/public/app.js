@@ -154,7 +154,7 @@ function spoke(side, y) {
   const x = side * 114, far = Math.hypot(x, y), ux = x / far, uy = y / far, bend = (far - 58) * 0.45;
   return `M${ux * 56} ${uy * 56}C${ux * (58 + bend)} ${uy * (58 + bend)} ${x - side * 40} ${y} ${x} ${y}`;
 }
-const ROOM = 92, TWIG = 92, GAP = 36;
+const GRID = 40, ROOM = 92, TWIG = 92, GAP = 36;
 function layout() {
   const groups = [...Map.groupBy(state.projects, (p) => p.area)].map(([name, items]) => ({ name, items }));
   const sides = { '-1': [], 1: [] }, load = { '-1': 0, 1: 0 };
@@ -192,7 +192,10 @@ function place() {
   const k = Math.max(0.72, Math.min(1.1, (W - 48) / (x1 - x0), (H - 150) / (L.bottom - L.top))) * view.zoom;
   const cx = (x1 - x0) * k <= W || !on ? (x0 + x1) / 2 : on.side * (771 - W / 2 / k);
   const cy = (L.bottom - L.top) * k <= H || !on ? 0 : on.cy;
-  $('world').style.transform = `translate(${W / 2 - cx * k + view.dx}px, ${H / 2 - cy * k + view.dy}px) scale(${k})`;
+  const x = W / 2 - cx * k + view.dx, y = H / 2 - cy * k + view.dy;
+  $('world').style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+  // The grid belongs to the map: a line crosses the middle of the center circle, and it moves and zooms along.
+  $('map').style.backgroundPosition = `${x}px ${y}px`; $('map').style.backgroundSize = `${GRID * k}px ${GRID * k}px`;
 }
 function drawMap() {
   L = layout();
