@@ -39,7 +39,6 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 #world.held,#map:has(.held){transition:none}
 #world>*{position:absolute}
 #world svg{left:0;top:0;overflow:visible;fill:none;stroke-linecap:round}
-.hub{left:-58px;top:-58px;width:116px;height:116px;border-radius:50%;display:grid;place-items:center;text-align:center;background:var(--mark);font:700 22px/1.1 'Barlow Semi Condensed',Barlow,sans-serif}
 .area{width:128px;height:52px;padding:4px 8px;display:grid;place-items:center;text-align:center;border-radius:6px;background:var(--deep);color:#fff;font-weight:600;line-height:1.15;overflow:hidden;overflow-wrap:anywhere}
 .area,.node{cursor:grab}.moving,.moving .area,.moving .node{cursor:grabbing}
 .area:hover{background:#0a231e}

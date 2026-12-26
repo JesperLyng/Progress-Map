@@ -218,27 +218,16 @@ function ring(p) {
   }).join(', ')})`;
 }
 const curve = (x1, y1, x2, y2) => { const m = (x1 + x2) / 2; return `M${x1} ${y1}C${m} ${y1} ${m} ${y2} ${x2} ${y2}`; };
-// From the point on the center circle nearest the group, to the group's nearest edge.
-function spoke(x, y) {
-  const side = x < 0 ? -1 : 1, v = y < 0 ? -1 : 1, over = Math.abs(x) < 122; // straight above or below the circle
-  const ex = over ? x : x - side * 64, ey = over ? y - v * 26 : y;
-  const far = Math.hypot(ex, ey), ux = ex / far, uy = ey / far, bend = (far - 58) * 0.45;
-  if (far < 60) return '';
-  const [bx, by] = over ? [ex, ey - v * bend] : [ex - side * Math.max(40, (Math.abs(ex) - 58) * 0.45), ey];
-  return `M${ux * 56} ${uy * 56}C${ux * (58 + bend)} ${uy * (58 + bend)} ${bx} ${by} ${ex} ${ey}`;
-}
-
 // Where everything goes. Groups and projects are placed by their middle. Until a project has been dragged,
-// a group's projects are stacked beside it, away from the center.
-const GRID = 40, ROOM = 92, TWIG = 92, GAP = 36, NEAR = 178, BESIDE = 223;
-const HUB = [-58, -58, 58, 58];
+// a group's projects are stacked beside it, away from the middle of the map (0, 0), which itself isn't shown.
+const GRID = 40, ROOM = 92, TWIG = 92, GAP = 36, NEAR = 120, BESIDE = 223;
 const areaBox = (x, y) => [x - 64, y - 26, x + 64, y + 26], nodeBox = (x, y) => [x - 116, y - 46, x + 116, y + 46];
 const overlap = (a, b, dx = 0, dy = 0) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]) + dx) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]) + dy);
 const outward = (x) => x < 0 ? -1 : 1;
 function layout() {
   const placed = state.moving || { groups: state.positions, projects: state.offsets };
   const groups = [...Map.groupBy(state.projects, (p) => p.area)].map(([name, items]) => ({ name, items, byHand: items.some((p) => placed.projects[p.id]) }));
-  const boxes = [HUB], nodes = [];
+  const boxes = [], nodes = [];
   // Projects with a place, or the whole stack if nobody touched it.
   const spots = (g, x, y) => g.items.flatMap((p, i) => {
     const at = g.byHand ? placed.projects[p.id] : [outward(x) * BESIDE, (i - (g.items.length - 1) / 2) * ROOM];
@@ -249,18 +238,18 @@ function layout() {
   const fixed = groups.filter((g) => placed.groups[g.name]), rest = groups.filter((g) => !fixed.includes(g));
   for (const g of fixed) put(g, ...placed.groups[g.name]);
   if (!fixed.length) { spread(rest); for (const g of rest) put(g, g.x, g.y); }
-  // Newcomers go to the nearest free spot, so nothing else has to move.
+  // Newcomers go to the free spot nearest the middle, so nothing else has to move.
   else for (const g of rest) {
-    const free = (x, y) => [areaBox(x, y), ...spots(g, x, y).map((n) => nodeBox(n.x, n.cy))].every((a) => boxes.every((b) => !overlap(a, b, 10, GAP)));
-    put(g, ...nearest([NEAR, -NEAR], free));
+    const free = (x, y) => [areaBox(x, y), ...spots(g, x, y).map((n) => nodeBox(n.x, n.cy))].every((a) => boxes.every((b) => !overlap(a, b, GAP, GAP)));
+    put(g, ...around(free));
   }
   for (const g of groups) if (g.byHand) for (const p of g.items) if (!placed.projects[p.id]) {
     const [x, y] = nearest([outward(g.x) * BESIDE], (dx, dy) => boxes.every((b) => !overlap(nodeBox(g.x + dx, g.y + dy), b, 10)));
     nodes.push({ p, g, x: g.x + x, cy: g.y + y }); boxes.push(nodeBox(g.x + x, g.y + y));
   }
 
-  const edge = (i, pick) => pick(...boxes.map((b) => b[i]));
-  const out = { areas: groups.map((g) => ({ name: g.name, x: g.x, cy: g.y })), nodes, twigs: [], left: edge(0, Math.min), top: Math.min(-60, edge(1, Math.min)), right: edge(2, Math.max), bottom: Math.max(60, edge(3, Math.max)) };
+  const edge = (i, pick) => boxes.length ? pick(...boxes.map((b) => b[i])) : 0;
+  const out = { areas: groups.map((g) => ({ name: g.name, x: g.x, cy: g.y })), nodes, twigs: [], left: edge(0, Math.min), top: edge(1, Math.min), right: edge(2, Math.max), bottom: edge(3, Math.max) };
   // The parts sit beside the project, so they never push anything. Near the top or bottom they shift to stay inside the map.
   const on = nodes.find((n) => n.p.id === state.sel);
   if (on) {
@@ -286,6 +275,15 @@ function spread(groups) {
 function nearest(xs, free) {
   for (let y = 0; ; y += GRID / 2) for (const at of [y, -y]) for (const x of xs) if (free(x, at)) return [x, at];
 }
+// The same in all directions, square by square outward.
+function around(free) {
+  for (let r = 0; ; r += GRID) {
+    const spots = [];
+    for (let n = -r; n <= r; n += GRID) spots.push([n, -r], [n, r], [-r, n], [r, n]);
+    const spot = spots.sort((a, b) => Math.hypot(...a) - Math.hypot(...b)).find(([x, y]) => free(x, y));
+    if (spot) return spot;
+  }
+}
 // Every group's place, and those of the projects in groups that are arranged by hand, or are about to be.
 function places(arranged = []) {
   const byHand = new Set([...arranged, ...L.nodes.filter((n) => state.offsets[n.p.id]).map((n) => n.g.name)]);
@@ -302,7 +300,7 @@ let capture = null; // the field for a new idea on the map: { follow(), done(sav
 const PARTS = 230; // room for the parts beside a project
 function fit() {
   const W = $('map').clientWidth, H = $('map').clientHeight;
-  const x0 = L.left - (L.left < -58 ? PARTS : 0), x1 = L.right + (L.right > 58 ? PARTS : 0);
+  const x0 = L.left - PARTS, x1 = L.right + PARTS;
   const k = Math.max(0.72, Math.min(1.1, (W - 48) / (x1 - x0), (H - 150) / (L.bottom - L.top)));
   Object.assign(view, { k, x: W / 2 - (x0 + x1) / 2 * k, y: H / 2 - (L.top + L.bottom) / 2 * k, W, H, auto: true });
   reveal();
@@ -330,7 +328,7 @@ function resized() {
 function place() {
   const { x, y, k } = view;
   $('world').style.transform = `translate(${x}px, ${y}px) scale(${k})`;
-  // The grid belongs to the map: a line crosses the middle of the center circle, and it moves and zooms along.
+  // The grid belongs to the map: a line crosses its middle, and it moves and zooms along.
   capture?.follow();
   $('map').style.backgroundPosition = `${x}px ${y}px`; $('map').style.backgroundSize = `${GRID * k}px ${GRID * k}px`;
 }
@@ -346,7 +344,6 @@ function drawMap() {
   L = layout();
   const sel = current(), line = { dim: '', plain: '', hot: '' };
   const shown = (p) => state.filter === 'all' || filed(p) === state.filter;
-  for (const a of L.areas) line[a.name === sel?.area ? 'hot' : 'plain'] += spoke(a.x, a.cy);
   for (const n of L.nodes) {
     const a = L.areas.find((x) => x.name === n.p.area);
     line[n.p === sel ? 'hot' : shown(n.p) ? 'plain' : 'dim'] += branch(a, n);
@@ -358,7 +355,7 @@ function drawMap() {
     const path = document.createElementNS(svg.namespaceURI, 'path');
     path.setAttribute('d', d); path.setAttribute('stroke', color); path.setAttribute('stroke-width', w); svg.append(path);
   }
-  $('world').replaceChildren(svg, h('div', { className: 'hub' }, 'My projects'),
+  $('world').replaceChildren(svg,
     ...L.areas.map((a) => h('button', {
       type: 'button', className: 'area', 'data-k': 'area ' + a.name, 'aria-pressed': String(state.group === a.name), 'aria-label': `Edit group ${a.name}`, title: 'Click to edit, drag to move', style: { left: px(a.x - 64), top: px(a.cy - 26) },
       onclick: () => { Object.assign(state, CLOSED, { group: a.name, sel: null, part: null, none: true }); render(); $('panel').querySelector('input').select(); },
@@ -670,7 +667,7 @@ function render() {
 // Double-click an empty spot to write down an idea there.
 const APART = 80; // this close to a group or its projects, an idea joins that group
 $('map').addEventListener('dblclick', (e) => {
-  if (!state.connected || !state.home || state.problem || document.elementFromPoint(e.clientX, e.clientY)?.closest('button, .hub, .capture, #legend, #zoom')) return;
+  if (!state.connected || !state.home || state.problem || document.elementFromPoint(e.clientX, e.clientY)?.closest('button, .capture, #legend, #zoom')) return;
   capture?.done(true);
   const box = $('map').getBoundingClientRect(), step = e.shiftKey === state.snap ? 1 : GRID;
   const [x, y] = [(e.clientX - box.x - view.x) / view.k, (e.clientY - box.y - view.y) / view.k].map((n) => Math.max(-20000, Math.min(20000, Math.round(n / step) * step)) || 0);
@@ -693,9 +690,9 @@ function groupNear(x, y) {
 }
 function putDown(name, x, y) {
   const group = groupNear(x, y), pins = places([group]);
-  // The first idea makes the group, which goes to the nearest free spot on the side facing the center.
+  // The first idea makes the group, which goes to the nearest free spot on the side facing the middle of the map.
   if (!pins.groups[group]) {
-    const taken = [HUB, nodeBox(x, y), ...boxesNow().map(([b]) => b)];
+    const taken = [nodeBox(x, y), ...boxesNow().map(([b]) => b)];
     const [gx, dy] = nearest([x - outward(x) * BESIDE, x + outward(x) * BESIDE], (gx, dy) => taken.every((b) => !overlap(areaBox(gx, y + dy), b, 10, 10)));
     pins.groups[group] = [Math.round(gx), Math.round(y + dy)];
   }
@@ -739,8 +736,8 @@ $('map').addEventListener('pointermove', (e) => {
   if (!drag.moved) {
     if (Math.hypot(dx, dy) <= 4) return;
     drag.moved = true;
-    // Everything gets a fixed place at the first move, so the rest stays where it is.
-    if (thing) { $('map').setPointerCapture(e.pointerId); $('map').classList.add('moving'); drag.pins = places(node ? [node.g.name] : []); state.moving = structuredClone(drag.pins); }
+    // Everything gets a fixed place at the first move, so the rest stays where it is and a group keeps its shape.
+    if (thing) { $('map').setPointerCapture(e.pointerId); $('map').classList.add('moving'); drag.pins = places([node ? node.g.name : area.name]); state.moving = structuredClone(drag.pins); }
   }
   if (!thing) { Object.assign(view, { x: drag.view[0] + dx, y: drag.view[1] + dy, auto: false }); return place(); }
   const step = e.shiftKey === state.snap ? 1 : GRID, snap = (n) => Math.max(-20000, Math.min(20000, Math.round(n / step) * step)) || 0;
