@@ -4,7 +4,7 @@ const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics'
 const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
 const LISTED = 8;
 const $ = (id) => document.getElementById(id);
-const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, group: null, filter: 'all', adding: false, changing: false, edit: null, busy: '', error: '', instead: null, descriptions: 'repo', repos: null, attach: '', draft: '', draftKind: '', form: blank() };
+const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, last: null, none: false, group: null, filter: 'all', adding: false, changing: false, edit: null, busy: '', error: '', instead: null, descriptions: 'repo', repos: null, attach: '', draft: '', draftKind: '', form: blank() };
 const changes = createChanges(() => soon());
 const view = { zoom: 1, dx: 0, dy: 0 };
 function blank() { return { repo: '', name: '', description: '', area: '', kinds: ['code'] }; }
@@ -187,7 +187,7 @@ function layout() {
 let L = layout();
 const px = (n) => n + 'px';
 function place() {
-  const W = $('map').clientWidth, H = $('map').clientHeight, on = L.nodes.find((n) => n.p.id === state.sel);
+  const W = $('map').clientWidth, H = $('map').clientHeight, on = L.nodes.find((n) => n.p.id === (state.sel ?? (view.whole ? null : state.last))); // deselecting keeps the view where it is
   const x0 = !L.nodes.some((n) => n.side < 0) ? -58 : on?.side < 0 ? -747 : -517, x1 = !L.nodes.some((n) => n.side > 0) ? 58 : on?.side > 0 ? 747 : 517;
   const k = Math.max(0.72, Math.min(1.1, (W - 48) / (x1 - x0), (H - 150) / (L.bottom - L.top))) * view.zoom;
   const cx = (x1 - x0) * k <= W || !on ? (x0 + x1) / 2 : on.side * (771 - W / 2 / k);
@@ -221,7 +221,7 @@ function drawMap() {
     ...L.nodes.map(({ p, side, cy }) => h('button', {
       type: 'button', className: `node ${p.status}${shown(p) || p === sel ? '' : ' dim'}`, 'data-k': 'node ' + p.id, 'aria-pressed': String(p === sel),
       'aria-label': `${p.name}, ${p.repo ? overall(p) + ' percent, ' : ''}${about(p).map(([t]) => t).join(', ')}`, style: { left: px(side > 0 ? 285 : -517), top: px(cy - 36) },
-      onclick: () => { Object.assign(state, { sel: p.id, group: null, adding: false, changing: false, edit: null, attach: '', draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); if (!p.repo) loadRepos(); },
+      onclick: () => { Object.assign(state, { sel: p.id, group: null, adding: false, changing: false }, p.id !== state.last && { edit: null, attach: '', draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); if (!p.repo) loadRepos(); },
     }, h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, p.repo ? overall(p) : '–')),
       h('span', { className: 'words' }, h('b', null, p.name), about(p).map(([text, className]) => h('span', { className }, text))), badge(changes.status(p.id)))),
     ...L.twigs.map((t) => h('div', { className: 'twig', style: { left: px(t.side > 0 ? 557 : -747), top: px(t.cy - 40) } },
@@ -396,6 +396,7 @@ function drawPanel() {
         : state.adding ? addForm()
           : state.projects.some((x) => x.area === state.group) ? groupForm(state.group)
           : p ? details(p)
+            : state.projects.length ? h('div', { className: 'stack' }, h('h2', null, 'Nothing selected'), h('div', null, 'Click a project or a group on the map to see it here.'), h('div', { className: 'foot small' }, disconnect()))
             : h('div', { className: 'stack' }, h('h2', null, 'Start your map'), h('div', null, 'Add a project to see its issues and progress here.'), h('button', { type: 'button', className: 'main', onclick: startAdding }, 'Add project'), h('div', { className: 'foot small' }, disconnect())));
 }
 // Saves finish at any moment, so hold the redraw while someone is mid-click or has a menu open.
@@ -410,7 +411,9 @@ function soon() {
 addEventListener('beforeunload', (e) => { if (changes.pending()) e.preventDefault(); });
 function render() {
   state.projects = changes.projects();
-  if (!current()) state.sel = state.projects[0]?.id ?? null;
+  // Start with the first project, unless the user chose to have none selected.
+  if (!current()) state.sel = state.none ? null : state.projects[0]?.id ?? null;
+  if (current()) { state.last = state.sel; state.none = view.whole = false; }
   const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' || was?.type === 'textarea' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' || key === 'group name' || key?.startsWith('move ') ? was.value : null;
   drawing = true;
   try { drawTop(); drawMap(); drawPanel(); } finally { drawing = false; }
@@ -420,11 +423,15 @@ function render() {
 
 // Moving around the map
 let drag = null;
-$('map').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; drag = { x: e.clientX - view.dx, y: e.clientY - view.dy }; $('map').setPointerCapture(e.pointerId); $('world').classList.add('held'); });
-$('map').addEventListener('pointermove', (e) => { if (drag) { view.dx = e.clientX - drag.x; view.dy = e.clientY - drag.y; place(); } });
-for (const type of ['pointerup', 'pointercancel']) $('map').addEventListener(type, () => { drag = null; $('world').classList.remove('held'); });
+$('map').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; drag = { x: e.clientX - view.dx, y: e.clientY - view.dy, from: [e.clientX, e.clientY], click: e.button === 0 && !e.target.closest('.twig, #legend, #zoom') }; $('map').setPointerCapture(e.pointerId); $('world').classList.add('held'); });
+$('map').addEventListener('pointermove', (e) => { if (drag) { if (Math.hypot(e.clientX - drag.from[0], e.clientY - drag.from[1]) > 4) drag.click = false; view.dx = e.clientX - drag.x; view.dy = e.clientY - drag.y; place(); } });
+for (const type of ['pointerup', 'pointercancel']) $('map').addEventListener(type, () => {
+  const click = type === 'pointerup' && drag?.click;
+  drag = null; $('world').classList.remove('held');
+  if (click && (state.sel !== null || state.group !== null)) { Object.assign(state, { sel: null, group: null, none: true }); render(); }
+});
 $('in').onclick = () => { view.zoom = Math.min(2, view.zoom * 1.2); place(); };
 $('out').onclick = () => { view.zoom = Math.max(0.5, view.zoom / 1.2); place(); };
-$('center').onclick = () => { Object.assign(view, { zoom: 1, dx: 0, dy: 0 }); place(); };
+$('center').onclick = () => { Object.assign(view, { zoom: 1, dx: 0, dy: 0, whole: state.sel === null }); place(); };
 new ResizeObserver(place).observe($('map'));
 refresh().then(() => { if (current() && !current().repo) loadRepos(); setTimeout(() => $("world").classList.remove("held"), 50); }); // no slide-in on load
