@@ -58,6 +58,24 @@ function change(p, fields, what) {
     settle: (list, r) => one(p.id, (x) => ({ ...x, ...r.fields }))(list),
   });
 }
+// Issues of a removed category stay on GitHub and count under the project's first category.
+function withKinds(x, kinds) {
+  const kept = x.parts.filter((y) => kinds.includes(y.kind)), parts = [...kept, ...kinds.filter((k) => !kept.some((y) => y.kind === k)).map((kind) => ({ kind, open: 0, closed: 0 }))];
+  for (const y of x.parts) if (!kinds.includes(y.kind)) parts[0] = { ...parts[0], open: parts[0].open + y.open, closed: parts[0].closed + y.closed };
+  return { ...x, kinds: parts.map((y) => y.kind), parts, issues: x.issues.map((i) => kinds.includes(i.kind) ? i : { ...i, kind: parts[0].kind }) };
+}
+// Returns false if the user changed their mind.
+function changeKinds(p, kinds) {
+  const gone = p.parts.filter((x) => !kinds.includes(x.kind)), names = (list) => list.map((k) => KIND[k][0]).join(' and '), added = kinds.filter((k) => !p.kinds.includes(k));
+  if (!gone.length && !added.length) return true;
+  const n = gone.reduce((sum, x) => sum + total(x), 0), after = withKinds(p, kinds);
+  if (n && !confirm(`Remove ${names(gone.map((x) => x.kind))} from ${p.name}?\n\n${n === 1 ? 'Its issue stays' : `Its ${n} issues stay`} on GitHub, and will count as ${KIND[after.kinds[0]][0]} on the map.`)) return false;
+  changes.run({
+    keys: [p.id], what: `${gone.length ? `remove ${names(gone.map((x) => x.kind))} from` : `add ${names(added)} to`} ${p.name}`, apply: one(p.id, (x) => withKinds(x, kinds)),
+    send: () => api('PATCH', 'projects', { id: p.id, kinds }), settle: (list, r) => one(p.id, (x) => r.project || { ...withKinds(x, kinds), ...r.fields })(list),
+  });
+  return true;
+}
 // When the token can't change repo descriptions, the map can keep them instead, from then on.
 const REFUSED = 'descriptions-refused', ASK = ' Keep descriptions in the map from now on instead?';
 function keepInMap() {
@@ -428,9 +446,7 @@ function addForm() {
     descriptionField(state.descriptions === 'map' ? "Kept in the map. Leave it empty to show the repo's own." : "If you choose a repo, this becomes its description on GitHub. Leave it empty to keep the repo's own.", f.description, (e) => { f.description = e.target.value; }),
     h('label', { className: 'field' }, 'Group on the map', text('area', { required: true, placeholder: 'Such as House or Workshop', list: 'areas', autocomplete: 'off', maxLength: 40 })),
     h('datalist', { id: 'areas' }, areas.map((a) => h('option', { value: a }))),
-    h('fieldset', null, h('legend', null, 'What does it involve?'), Object.entries(KIND).map(([id, [label, color]]) => h('label', { className: 'check' },
-      h('input', { type: 'checkbox', 'data-k': 'kind ' + id, checked: f.kinds.includes(id), style: { accentColor: color }, onchange: () => { f.kinds = f.kinds.includes(id) ? f.kinds.filter((k) => k !== id) : [...f.kinds, id]; render(); } }), label)),
-      h('div', { className: 'soft small' }, main ? `Issues without a part label count as ${KIND[main][0]}.` : 'Choose at least one part.')),
+    kindChoice(f, main ? `Issues without a category label count as ${KIND[main][0]}.` : 'Choose at least one.'),
     h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy || !main }, state.busy === 'add' ? 'Adding…' : 'Add to map'),
       h('button', { type: 'button', onclick: () => { state.adding = false; render(); } }, 'Cancel')));
 }
@@ -457,13 +473,17 @@ function groupForm(name) {
 const describeHint = (repo, isPrivate) => state.descriptions === 'map' ? 'Kept in the map, not on the repo.' : repo ? `Saved as the repo's description on GitHub.${isPrivate === false ? ' This repo is public, so anyone can read it.' : ''}` : 'Moves to the repo when you attach one.';
 const descriptionField = (hint, value, oninput) => h('label', { className: 'field' }, 'Description', h('span', { className: 'soft small' }, 'Optional. ' + hint),
   h('textarea', { rows: 3, maxLength: 350, value, 'data-k': 'description', oninput }));
+const kindChoice = (form, hint) => h('fieldset', null, h('legend', null, 'What does it involve?'), Object.entries(KIND).map(([id, [label, color]]) => h('label', { className: 'check' },
+  h('input', { type: 'checkbox', 'data-k': 'kind ' + id, checked: form.kinds.includes(id), style: { accentColor: color }, onchange: () => { form.kinds = form.kinds.includes(id) ? form.kinds.filter((k) => k !== id) : [...form.kinds, id]; render(); } }), label)),
+  hint && h('div', { className: 'soft small' }, hint));
 function projectName(p) {
   const edit = state.edit?.id === p.id ? state.edit : null;
   if (!edit) return h('div', { className: 'title' }, h('h2', null, p.name),
-    h('button', { type: 'button', 'data-k': 'edit', 'aria-label': `Edit ${p.name}`, onclick: () => { state.edit = { id: p.id, name: p.name, description: p.description }; render(); $('panel').querySelector('input').select(); } }, 'Edit'));
+    h('button', { type: 'button', 'data-k': 'edit', 'aria-label': `Edit ${p.name}`, onclick: () => { state.edit = { id: p.id, name: p.name, description: p.description, kinds: p.kinds }; render(); $('panel').querySelector('input').select(); } }, 'Edit'));
   const close = () => { state.edit = null; render(); $('panel').querySelector('[data-k=edit]')?.focus(); };
   return h('form', { className: 'stack', onkeydown: (e) => { if (e.key === 'Escape') close(); }, onsubmit: submit(() => {
-    // Two separate changes, so one can fail without undoing the other.
+    if (!changeKinds(p, edit.kinds)) return;
+    // Separate changes, so one can fail without undoing the others.
     const name = edit.name.trim(), description = edit.description.replace(/\s+/g, ' ').trim();
     if (name && name !== p.name) change(p, { name }, `rename ${p.name} to ${name}`);
     if (description !== p.description) change(p, { description }, `save the description of ${name || p.name}`);
@@ -471,7 +491,11 @@ function projectName(p) {
   }) },
     h('label', { className: 'field' }, 'Project name', h('input', { required: true, maxLength: 80, value: edit.name, autocomplete: 'off', 'data-k': 'project name', oninput: (e) => { edit.name = e.target.value; } })),
     descriptionField(describeHint(p.repo, p.isPrivate), edit.description, (e) => { edit.description = e.target.value; }),
-    h('div', { className: 'group' }, h('button', { className: 'main' }, 'Save'), h('button', { type: 'button', onclick: close }, 'Cancel')));
+    kindChoice(edit, edit.kinds.length ? '' : 'Choose at least one.'),
+    h('div', { className: 'group' }, h('button', { className: 'main', disabled: !edit.kinds.length }, 'Save'), h('button', { type: 'button', onclick: close }, 'Cancel')),
+    h('div', { className: 'small' }, h('button', { type: 'button', className: 'plain', 'data-k': 'remove project', onclick: () => {
+      if (confirm(`Remove ${p.name} from the map?${p.repo ? ' Its repo and issues stay on GitHub.' : ''}`)) { state.edit = null; removeProject(p); }
+    } }, 'Remove from map')));
 }
 function details(p) {
   const n = next(p), kind = state.part || state.draftKind || p.parts[0].kind;
@@ -498,9 +522,9 @@ function details(p) {
       h('input', { 'aria-label': `New issue in ${KIND[kind][0]}`, placeholder: `New issue in ${KIND[kind][0]}`, maxLength: 256, value: state.draft, 'data-k': 'draft', oninput: (e) => { state.draft = e.target.value; } }),
       !state.part && h('select', { 'aria-label': 'Part for the new issue', 'data-k': 'draftKind', onchange: (e) => { state.draftKind = e.target.value; render(); } }, Object.entries(KIND).map(([id, [label]]) => h('option', { value: id, selected: id === kind }, label))),
       h('button', null, state.part ? `Create in ${KIND[kind][0]}` : 'Create on GitHub')),
-    h('div', { className: 'foot small' }, h('button', { type: 'button', className: 'plain', onclick: () => {
-      if (confirm(`Remove ${p.name} from the map?${p.repo ? ' Its repo and issues stay on GitHub.' : ''}`)) removeProject(p);
-    } }, 'Remove from map'), disconnect()));
+    h('div', { className: 'foot small' }, state.part && p.kinds.length > 1 && h('button', { type: 'button', className: 'plain', 'data-k': 'remove part', onclick: () => {
+      if (changeKinds(p, p.kinds.filter((k) => k !== state.part))) { state.part = null; render(); }
+    } }, `Remove ${KIND[state.part][0]} from this project`), disconnect()));
 }
 const disconnect = () => h('button', { type: 'button', className: 'plain', onclick: () => {
   if (confirm('Disconnect from GitHub? The saved token is deleted from this computer. Your map is kept.')) doing('disconnect', async () => { await api('DELETE', 'token', {}); changes.reset([]); Object.assign(state, { connected: false, sel: null, adding: false, changing: false }); });

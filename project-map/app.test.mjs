@@ -158,6 +158,23 @@ test('groups can be renamed, merged and split', async () => {
   await api('PATCH', 'projects', { id: await idOf(repo), area: 'Garden' });
   assert.deepEqual(await areas(), ['Garden', 'House']);
 });
+test('a category can be removed and added back without touching its issues', async () => {
+  const id = await idOf(repo), issues = () => JSON.stringify(gh.repos[repo]), before = issues(), counts = (p) => p.parts.map((x) => [x.kind, x.closed, x.open]);
+  const was = (await api('GET', 'map')).projects.find((p) => p.id === id), sum = (p, key) => p.parts.reduce((n, x) => n + x[key], 0);
+  assert.deepEqual(was.kinds, ['code', 'electronics', 'build']);
+  const less = await api('PATCH', 'projects', { id, kinds: ['build', 'code'] });
+  assert.deepEqual([less.project.kinds, entry(id).parts], [['code', 'build'], ['code', 'build']]); // the order is kept
+  assert.deepEqual([sum(less.project, 'open'), sum(less.project, 'closed')], [sum(was, 'open'), sum(was, 'closed')]);
+  const noMain = (await api('PATCH', 'projects', { id, kinds: ['electronics'] })).project;
+  assert.deepEqual(counts(noMain), [['electronics', sum(was, 'closed'), sum(was, 'open')]]);
+  assert(noMain.issues.every((i) => i.kind === 'electronics'));
+  for (const kinds of [[], ['nope'], 'code', null]) assert.equal((await api('PATCH', 'projects', { id, kinds })).status, 400);
+  await api('PATCH', 'projects', { id, kinds: ['build', 'electronics'] });
+  assert.deepEqual(entry(id).parts, ['electronics', 'build']);
+  assert.equal(issues(), before);
+  byHand((d) => { d.projects.find((p) => p.id === id).parts = ['code', 'electronics', 'build']; });
+  assert.deepEqual(counts((await api('GET', 'map')).projects.find((p) => p.id === id)), counts(was));
+});
 test('other websites cannot use it', async () => {
   const before = gh.log.length, body = { id: await idOf(repo), title: 'x', kind: 'code' };
   assert.equal((await api('POST', 'issues', body, { 'Content-Type': 'application/json', Origin: 'https://evil.example' })).status, 403);

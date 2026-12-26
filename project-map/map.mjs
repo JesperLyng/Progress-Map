@@ -119,6 +119,7 @@ function describeChange(name, f) {
   if (f.area !== undefined) return `Move ${name} to the group ${f.area}`;
   if (f.status !== undefined) return `Set ${name} to ${f.status}`;
   if (f.next !== undefined) return `Choose the next issue for ${name}`;
+  if (f.kinds !== undefined) return `Set the categories of ${name} to ${f.kinds.join(', ')}`;
   return f.note !== undefined ? `Change the description of ${name}` : `Change ${name}`;
 }
 

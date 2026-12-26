@@ -109,6 +109,11 @@ const routes = {
     if (Number.isInteger(b.next)) fields.next = b.next;
     if (b.name !== undefined) { fields.name = text(b.name, 80); need(fields.name, 'Give the project a name.'); }
     if (b.area !== undefined) { fields.area = groupText(b.area); need(fields.area, 'Give the group a name.'); }
+    if (b.kinds !== undefined) {
+      const wanted = Object.keys(KINDS).filter((k) => Array.isArray(b.kinds) && b.kinds.includes(k));
+      need(wanted.length, 'A project needs at least one category.');
+      fields.kinds = [...project.kinds.filter((k) => wanted.includes(k)), ...wanted.filter((k) => !project.kinds.includes(k))]; // the first one stays first
+    }
     if (b.description !== undefined) {
       shown.description = describe(b.description);
       if (b.keepInMap) await keepDescriptionsIn(token, login, 'map');
@@ -119,7 +124,10 @@ const routes = {
     const pins = b.at && pinsFrom(b.pins);
     const changed = Object.keys(fields).length;
     need(changed || b.description !== undefined, 'There is nothing to change.');
-    return { fields: { ...(changed && await changeProject(token, login, project.id, fields, b.at, pins)), ...shown } };
+    const saved = changed ? await changeProject(token, login, project.id, fields, b.at, pins) : null;
+    // Other categories mean another count of the same issues, so read them again.
+    const read = fields.kinds && saved.repo ? await live(saved).catch(() => null) : null;
+    return { fields: { ...saved, ...shown }, project: read && !read.error ? read : null };
   },
   'DELETE /api/projects': async (b) => {
     await removeProject(token, await me(), b.id);
