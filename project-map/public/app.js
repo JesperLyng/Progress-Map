@@ -161,21 +161,26 @@ function layout() {
   for (const g of groups) { const s = load[1] < load[-1] ? 1 : -1; sides[s].push(g); load[s] += g.items.length; }
   const out = { areas: [], nodes: [], twigs: [], top: -60, bottom: 60 };
   for (const side of [-1, 1]) {
-    const room = (p) => p.id === state.sel ? Math.max(ROOM, p.parts.length * TWIG + 16) : ROOM;
-    const height = sides[side].reduce((n, g) => n + g.items.reduce((m, p) => m + room(p), 0), 0) + GAP * Math.max(0, sides[side].length - 1);
+    const height = sides[side].reduce((n, g) => n + g.items.length * ROOM, 0) + GAP * Math.max(0, sides[side].length - 1);
     let y = -height / 2;
     out.top = Math.min(out.top, y); out.bottom = Math.max(out.bottom, -y);
     for (const g of sides[side]) {
       const from = y;
       for (const p of g.items) {
-        const cy = y + room(p) / 2;
+        const cy = y + ROOM / 2;
         out.nodes.push({ p, side, cy });
-        if (p.id === state.sel) p.parts.forEach((part, i) => out.twigs.push({ part, side, from: cy, cy: cy + (i - (p.parts.length - 1) / 2) * TWIG }));
-        y += room(p);
+        y += ROOM;
       }
       out.areas.push({ name: g.name, side, cy: (from + y) / 2 });
       y += GAP;
     }
+  }
+  // The parts sit beside the projects, so they never push them. Near the top or bottom they shift to stay inside the map.
+  const on = out.nodes.find((n) => n.p.id === state.sel);
+  if (on) {
+    const { parts } = on.p, half = parts.length * TWIG / 2, low = out.top + half, high = out.bottom - half;
+    const mid = low > high ? on.cy : Math.min(high, Math.max(low, on.cy));
+    parts.forEach((part, i) => out.twigs.push({ part, side: on.side, from: on.cy, cy: mid + (i - (parts.length - 1) / 2) * TWIG }));
   }
   return out;
 }
