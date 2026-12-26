@@ -122,7 +122,7 @@ const routes = {
       fields.note = description || !project.repo ? description || null : ''; // cleared on purpose, so the repo's own doesn't show
     }
     if (b.at) need(isPlace(b.at), 'Those positions are not valid.');
-    const pins = b.at && pinsFrom(b.pins);
+    const pins = (b.at || b.pins) && pinsFrom(b.pins);
     need(Object.keys(fields).length, 'There is nothing to change.');
     need(!project.idea || fields.idea === false || !['status', 'next', 'kinds'].some((k) => k in fields), 'Turn the idea into a project first.');
     const saved = await changeProject(me, project.id, fields, b.at, pins);
@@ -132,7 +132,7 @@ const routes = {
     return { fields: { ...saved, ...(fields.note !== undefined && { description: fields.note || '' }) }, project: read && !read.error ? read : null };
   },
   'DELETE /api/projects': async (b, me) => {
-    await removeProject(me, b.id);
+    await removeProject(me, b.id, b.pins && pinsFrom(b.pins));
     return {};
   },
   'PATCH /api/settings': async (b, me) => {

@@ -388,6 +388,15 @@ test('groups and projects stay where they are dragged', async () => {
   await api('PATCH', 'groups', { group: area, name: 'Moved group' }); // joining another group gives up the places
   assert.equal('position' in entry(a.id), false);
 
+  // What the app placed itself can be held where it is while a project changes group or is removed.
+  const make = async (name, area) => (await api('POST', 'projects', { name, area, kinds: ['build'] })).project.id, x = await make('X', 'Held'), y = await make('Y', 'Leaves'), hold = { groups: { Held: [320, 40] }, projects: { [x]: [223, 0], [y]: [1, 1] } };
+  await api('PATCH', 'projects', { id: y, area: 'Held', pins: hold });
+  assert.deepEqual([(await settings()).positions.Held, entry(x).position, entry(y).position], [[320, 40], [223, 0], undefined]);
+  await make('Z', 'Also held');
+  await api('DELETE', 'projects', { id: y, pins: { groups: { 'Also held': [9, 90] }, projects: {} } });
+  assert.deepEqual((await settings()).positions['Also held'], [9, 90]);
+  assert.equal((await api('DELETE', 'projects', { id: x, pins: { groups: 1 } })).status, 400);
+
   const ok = { group: 'Moved group', at: [0, 0], pins: none }, writes = gh.log.length;
   for (const bad of [{ at: [1] }, { at: [1.5, 2] }, { at: [1, 99999] }, { group: 'A\nB' }, { group: 'Nope' }, { group: undefined, project: 999 }, { pins: null }, { pins: { groups: { A: 'x' }, projects: {} } }, { pins: { groups: {}, projects: { x: [1, 1] } } }])
     assert.equal((await api('PATCH', 'positions', { ...ok, ...bad })).status, 400, JSON.stringify(bad));

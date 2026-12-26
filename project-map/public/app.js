@@ -200,6 +200,9 @@ function moveSuper(name, groups, by, pins) {
 // Places on the map: { groups: { name: [x, y] }, projects: { id: [x, y] } }. A project's place is counted from its group.
 // Only the thing that was moved changes. pins hold everything else where it is on screen, unless it has a place already.
 const pinned = (m, pins) => ({ ...m, positions: { ...pins.groups, ...m.positions }, offsets: { ...pins.projects, ...m.offsets } });
+// For when a group may disappear: without this, the app could move what it placed itself into the free space.
+// The projects in these groups are held too, so a stack doesn't close up or make room.
+const placesNow = (groups) => Object.keys(state.positions).length ? places(groups) : undefined;
 const savedOnly = (pins) => pins && { ...pins, projects: Object.fromEntries(Object.entries(pins.projects).filter(([id]) => id > 0)) }; // ideas still being saved have no number yet
 function moveOnMap({ group, project }, at, pins) {
   const name = group ?? state.projects.find((p) => p.id === project)?.name;
@@ -216,12 +219,13 @@ function moveProject(p, typed) {
   const area = state.projects.find((x) => x.id !== p.id && x.area.toLowerCase() === to.toLowerCase())?.area || to;
   // A project placed by hand stays where it is, and only its line changes. Others join the new group's stack.
   const n = L.nodes.find((x) => x.p.id === p.id), target = L.areas.find((a) => a.name === area);
-  const at = state.offsets[p.id] && n && target ? [Math.round(n.x - target.x), Math.round(n.cy - target.cy)] : undefined, pins = at && places([area]);
+  const at = state.offsets[p.id] && n && target ? [Math.round(n.x - target.x), Math.round(n.cy - target.cy)] : undefined, pins = at ? places([area, p.area]) : placesNow([area, p.area]);
+  if (pins && !at) delete pins.projects[p.id]; // it gives up its old place
   const apply = (area) => (list) => list.map((x) => {
     if (x.id === p.id) return { ...x, area };
     if (x.id !== MAP) return x;
     const m = { ...x, offsets: forget(x.offsets, [p.id]) };
-    return at ? pinned({ ...m, offsets: { ...m.offsets, [p.id]: at } }, pins) : m;
+    return pins ? pinned(at ? { ...m, offsets: { ...m.offsets, [p.id]: at } } : m, pins) : m;
   });
   changes.run({ keys: [p.id, MAP], what: `move ${p.name} to ${area}`, apply: apply(area), send: () => api('PATCH', 'projects', { id: p.id, area, at, pins: savedOnly(pins) }), settle: (list, r) => apply(r.fields.area)(list) });
 }
@@ -236,7 +240,8 @@ async function askToRemove(p) {
   removeProject(p);
 }
 function removeProject(p) {
-  changes.run({ keys: [p.id], what: removal(p).what, apply: (list) => list.filter((x) => x.id !== p.id).map((x) => x.id === MAP ? { ...x, offsets: forget(x.offsets, [p.id]) } : x), send: () => api('DELETE', 'projects', { id: p.id }) });
+  const pins = placesNow([p.area]);
+  changes.run({ keys: [p.id], what: removal(p).what, apply: (list) => list.filter((x) => x.id !== p.id).map((x) => x.id === MAP ? { ...(pins ? pinned(x, pins) : x), offsets: forget((pins ? pinned(x, pins) : x).offsets, [p.id]) } : x), send: () => api('DELETE', 'projects', { id: p.id, pins: savedOnly(pins) }) });
 }
 const SAVING = { saving: 'Saving…', saved: 'Saved', failed: 'Not saved' };
 const badge = (status) => status && h('span', { className: 'badge ' + status }, SAVING[status]);
@@ -711,7 +716,7 @@ const kindChoice = (form, hint) => h('fieldset', null, h('legend', null, 'What d
 function projectName(p) {
   const edit = state.edit?.id === p.id ? state.edit : null;
   if (!edit) return h('div', { className: 'title' }, h('h2', null, p.name),
-    h('button', { type: 'button', 'data-k': 'edit', 'aria-label': `Edit ${p.name}`, onclick: () => { state.edit = { id: p.id, name: p.name, description: p.description, kinds: p.kinds }; render(); $('panel').querySelector('input').select(); } }, 'Edit'));
+    h('button', { type: 'button', 'data-k': 'edit', 'aria-label': `Edit ${p.name}`, onclick: () => { state.edit = { id: p.id, name: p.name, description: p.description, area: p.area, kinds: p.kinds }; render(); $('panel').querySelector('input').select(); } }, 'Edit'));
   const close = () => { state.edit = null; render(); $('panel').querySelector('[data-k=edit]')?.focus(); };
   return h('form', { className: 'stack', onkeydown: (e) => { if (e.key === 'Escape') close(); }, onsubmit: submit(async () => {
     if (!await changeKinds(p, edit.kinds)) return;
@@ -720,10 +725,16 @@ function projectName(p) {
     const name = edit.name.trim(), description = edit.description.trim();
     if (name && name !== p.name) change(p, { name }, `rename ${p.name} to ${name}`);
     if (description !== p.description) change(p, { description }, `save the ${p.idea ? 'note' : 'description'} of ${name || p.name}`);
+    if (tidyName(edit.area) !== p.area) moveProject(p, edit.area);
     close();
   }) },
     h('label', { className: 'field' }, p.idea ? 'Idea' : 'Project name', h('input', { required: true, maxLength: 80, value: edit.name, autocomplete: 'off', 'data-k': 'project name', oninput: (e) => { edit.name = e.target.value; } })),
     p.idea ? noteField(edit.description, (e) => { edit.description = e.target.value; }) : descriptionField(p.repo ? "Saved in your map. The repo's own description isn't changed." : '', edit.description, (e) => { edit.description = e.target.value; }),
+    h('label', { className: 'field' }, 'Group', h('select', { 'data-k': 'project group', onchange: (e) => {
+      edit.fresh = !e.target.value; edit.area = e.target.value; render();
+      if (edit.fresh) $('panel').querySelector('[data-k="new group"]').focus();
+    } }, [...new Set(state.projects.map((x) => x.area))].sort((a, b) => a.localeCompare(b)).map((a) => h('option', { value: a, selected: !edit.fresh && a === edit.area }, a)), h('option', { value: '', selected: !!edit.fresh }, 'New group…'))),
+    edit.fresh && h('label', { className: 'field' }, 'Name of the new group', h('input', { type: 'text', required: true, maxLength: 40, value: edit.area, autocomplete: 'off', 'data-k': 'new group', oninput: (e) => { edit.area = e.target.value; } })),
     !p.idea && kindChoice(edit, edit.kinds.length ? '' : 'Choose at least one.'),
     h('div', { className: 'group' }, h('button', { className: 'main', disabled: !edit.kinds.length }, 'Save'), h('button', { type: 'button', onclick: close }, 'Cancel')),
     h('div', { className: 'small' }, h('button', { type: 'button', className: 'plain', 'data-k': 'remove project', onclick: () => askToRemove(p) }, removal(p).label)));

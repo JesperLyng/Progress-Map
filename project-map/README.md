@@ -33,6 +33,10 @@ The Settings button is where you turn snapping off, let the app place everything
 
 If there is no `map.json`, the map starts empty, and adding a project creates the file.
 
+## Groups
+
+To move a project or idea to another group, change its Group under Edit. A new name makes a new group. If it has a saved place, it stays there and only its line changes; otherwise it moves to a free spot beside the new group. Nothing else moves. A group exists as long as it has projects or ideas.
+
 ## Super groups
 
 A super group is an oval around related groups, such as Personal around Boat, House and Garden. Click a group and type a name under Super group to make one. Click the super group's name on the map to rename it, choose its color and groups, or remove it, and drag the name to move all its groups together. A super group exists as long as it has groups.

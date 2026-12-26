@@ -162,10 +162,11 @@ export const changeProject = (me, id, fields, at, pins) => edit(me, (data) => {
   checkRepo(others, fields.repo);
   const change = fields.area ? { ...fields, area: groupName(others, fields.area) } : fields;
   put(p, change);
-  if (fields.area) { delete p.position; if (at) { p.position = at; pin(data, pins); } }
+  if (fields.area) { delete p.position; if (at) p.position = at; if (pins) pin(data, pins, id); }
   return [describeChange(before, change), toProject(p)];
 });
-export const removeProject = (me, id) => edit(me, (data) => {
+export const removeProject = (me, id, pins) => edit(me, (data) => {
+  if (pins) pin(data, pins);
   const p = pick(data, id), { name, idea, repo } = toProject(p);
   data.lastId = nextId(data) - 1;
   data.projects.splice(data.projects.indexOf(p), 1);
@@ -215,10 +216,11 @@ export const moveSuperGroup = (me, name, [dx, dy], pins) => edit(me, (data) => {
   return [`Move the super group ${name}`];
 });
 // Gives everything that has no position yet the one it has on screen, so moving one thing never shifts the others.
-function pin(data, { groups, projects }) {
+// but: a project that is moving to another group, so its old place doesn't count.
+function pin(data, { groups, projects }, but) {
   tidyGroups(data);
   for (const g of data.groups) if (!isPosition(g.position) && Object.hasOwn(groups, g.name)) g.position = groups[g.name];
-  for (const p of data.projects) if (!isPosition(p.position) && Object.hasOwn(projects, p.id)) p.position = projects[p.id];
+  for (const p of data.projects) if (p.id !== but && !isPosition(p.position) && Object.hasOwn(projects, p.id)) p.position = projects[p.id];
 }
 export const moveOnMap = (me, { group, project, at, pins }) => edit(me, (data) => {
   tidyGroups(data);
