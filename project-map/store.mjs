@@ -1,10 +1,16 @@
-// What stays on this computer: the token.
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+// What stays on this computer, or on the server: the token or sign-ins, and which repo each person's map is in.
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
 const DIR = process.env.MAP_DATA || path.join(import.meta.dirname, 'data');
-const TOKEN = path.join(DIR, 'token');
+const TOKEN = path.join(DIR, 'token'), SESSIONS = path.join(DIR, 'sessions'), HOMES = path.join(DIR, 'homes.json');
+// Written beside the old file and then swapped in, so a crash can't leave half a file.
+async function write(file, text) {
+  await mkdir(DIR, { recursive: true });
+  await writeFile(file + '.new', text, { mode: 0o600 });
+  await rename(file + '.new', file);
+}
 const missing = (e) => { if (e.code !== 'ENOENT') throw e; return null; };
 
 // On Windows the token file is encrypted for this Windows user (DPAPI).
@@ -31,7 +37,18 @@ export async function loadToken() {
   return windows ? dpapi('Unprotect', saved).catch(() => null) : saved;
 }
 export async function saveToken(token) {
-  await mkdir(DIR, { recursive: true });
-  await writeFile(TOKEN, windows ? await dpapi('Protect', token) : token, { mode: 0o600 });
+  await write(TOKEN, windows ? await dpapi('Protect', token) : token);
 }
 export const forgetToken = () => rm(TOKEN, { force: true });
+
+export const loadSessions = () => readFile(SESSIONS, 'utf8').catch(missing); // encrypted by auth.mjs
+export const saveSessions = (text) => write(SESSIONS, text);
+
+// { login: 'owner/repo' }
+let homes = null, writing = Promise.resolve();
+const allHomes = async () => homes ??= JSON.parse(await readFile(HOMES, 'utf8').catch(missing) || '{}');
+export const homeOf = async (login) => { const all = await allHomes(); return Object.hasOwn(all, login) ? all[login] : null; };
+export async function saveHome(login, repo) {
+  Object.assign(await allHomes(), { [login]: repo });
+  await (writing = writing.catch(() => {}).then(() => write(HOMES, JSON.stringify(homes, null, 2))));
+}

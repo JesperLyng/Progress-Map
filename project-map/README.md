@@ -6,13 +6,15 @@ A mind map of your projects. A project's progress comes from the issues in its G
 
     node server.mjs
 
-Then open http://localhost:4780. It needs Node 20 or newer and has nothing to install.
+Then open http://localhost:4780. It needs Node 22 or newer and has nothing to install.
+
+Connect by signing in with GitHub, once that's set up (see below), or with a token. Then choose the private repo to keep your map in.
 
 ## What goes where
 
 - **On GitHub:** issues. Creating one here creates it there, ticking closes it, unticking reopens it.
-- **In your private `ProgressMapData` repo:** the map itself, in one file called `map.json`. The names are fixed in `map.mjs`, and the repo must belong to the account your token is for.
-- **In `data/`:** your token. On Windows it's encrypted for your user account. Don't share this folder.
+- **In a private repo you choose:** the map itself, in one file called `map.json`. You can choose another repo in Settings, and copy the map there.
+- **In `data/`:** your token, sign-ins, and which repo the map is in. On Windows the token is encrypted for your user account; on other systems only the file's permissions protect it. Sign-ins are always encrypted. Don't share this folder.
 
 The map reads GitHub when the page loads and when you press Refresh.
 
@@ -36,10 +38,42 @@ A project's first part counts every issue without another part's label. The othe
 
 To remove or add a part, use Edit on the project. Its issues and their labels are left alone on GitHub, and count under the first part instead. If you add a labelled part back, its issues return to it. A project always has at least one part.
 
+## Set up signing in with GitHub
+
+This is done once, by whoever runs the app. It uses a GitHub App, which only gets the permissions below, in the repos each person picks.
+
+1. On GitHub, open Settings, Developer settings, GitHub Apps, New GitHub App.
+2. Give it a name and any homepage URL. As Callback URL, add `http://localhost:4780/auth/callback`. For a server, also add its own, such as `https://map.example.com/auth/callback`.
+3. Leave "Expire user authorization tokens" on. Turn the webhook's "Active" off.
+4. Under Repository permissions, set Issues and Contents to Read and write.
+5. Choose "Any account" if other people will use it, otherwise "Only on this account". Create the app.
+6. Copy the Client ID, and generate a client secret.
+7. Make a file called `.env` next to `server.mjs`. Git ignores it. The slug is the last part of the app's address, `github.com/apps/<slug>`.
+
+        GITHUB_CLIENT_ID=...
+        GITHUB_CLIENT_SECRET=...
+        GITHUB_APP_SLUG=...
+
+8. Restart the app and sign in. Then use "Choose which repos the app can use" to install it on your project repos and the private repo for the map.
+
+On your own computer a saved token is the backup: it's used when nobody is signed in.
+
+## Run it on a server
+
+Set the three values above in the server's own settings for secrets, and these:
+
+- **`PUBLIC_URL`:** the address people use, such as `https://map.example.com`. It must be https, which most hosts provide. Setting it turns on server mode.
+- **`ALLOWED_USERS`:** the GitHub usernames that may use the map, separated by commas. Everyone else is turned away.
+- **`PORT`:** the port to listen on, if the host doesn't set it.
+- **`HOST`:** optional. Use `127.0.0.1` if a web server on the same machine passes requests on.
+- **`MAP_DATA`:** optional, a folder for sign-ins and choices. It should survive restarts, or everyone has to sign in and choose their repo again.
+
+In server mode everyone connects as themselves and has their own map. Pasting a token works too, but only for that browser, and `GITHUB_TOKEN` is ignored. A sign-in lasts 30 days. A new client secret signs everyone out. Run one copy of the app at a time, because sign-ins are kept in memory and in that folder.
+
 ## Token permissions
 
 - **Issues, read and write:** for the issues in your projects.
-- **Contents, read and write:** for `map.json`. GitHub gives a token the same permissions in every repo it covers, so it can also change the code there.
+- **Contents, read and write:** for `map.json`. A token has the same permissions in every repo it covers, so it can also change the code there. The same goes for signing in.
 
 ## Tests
 

@@ -4,8 +4,8 @@ const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics'
 const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
 const LISTED = 8;
 const $ = (id) => document.getElementById(id);
-const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, last: null, none: false, part: null, group: null, positions: {}, offsets: {}, moving: null, filter: 'all', adding: false, changing: false, settings: false, edit: null, busy: '', error: '', snap: true, repos: null, attach: '', draft: '', draftKind: '', form: blank() };
-const CLOSED = { group: null, adding: false, changing: false, settings: false }; // what the panel can show instead of the selected project
+const state = { loaded: false, connected: null, problem: '', login: '', kind: '', session: false, savedToken: false, signIn: false, hosted: false, home: null, access: null, homes: null, useToken: false, projects: [], at: null, sel: null, last: null, none: false, part: null, group: null, positions: {}, offsets: {}, moving: null, filter: 'all', adding: false, changing: false, choosing: false, settings: false, edit: null, busy: '', error: '', snap: true, repos: null, attach: '', draft: '', draftKind: '', form: blank() };
+const CLOSED = { group: null, adding: false, changing: false, choosing: false, settings: false }; // what the panel can show instead of the selected project
 const changes = createChanges(() => soon());
 const view = { k: 1, x: 0, y: 0, W: 0, H: 0, auto: true, ready: false };
 function blank() { return { repo: '', name: '', description: '', area: '', kinds: ['code'] }; }
@@ -42,11 +42,12 @@ async function doing(what, fn) {
 const refresh = () => doing('refresh', async () => {
   try {
     const r = await api('GET', 'map');
-    state.error = '';
-    Object.assign(state, { connected: r.connected, problem: r.problem || '', login: r.login, at: r.fetchedAt && new Date(r.fetchedAt) });
+    state.error = r.message || '';
+    const { connected, login = '', kind = '', session = false, savedToken = false, signIn, hosted, home = null, access = null } = r;
+    Object.assign(state, { connected, login, kind, session, savedToken, signIn, hosted, home, access, problem: r.problem || '', at: r.fetchedAt && new Date(r.fetchedAt) });
     changes.reset(asList(r));
   } catch (e) { if (e.status === 401) state.connected = false; throw e; } finally { state.loaded = true; }
-});
+}).then(() => { if (state.connected && !state.home) loadHomes(); });
 const current = () => state.projects.find((p) => p.id === state.sel);
 
 // Edits. Each one shows right away and is undone if GitHub doesn't accept it (see changes.js).
@@ -350,7 +351,7 @@ function drawMap() {
 const submit = (fn) => (e) => { e.preventDefault(); fn(); };
 function drawTop() {
   const tab = (id, label, n) => h('button', { type: 'button', 'data-k': 'filter ' + id, 'aria-pressed': String(state.filter === id), onclick: () => { state.filter = id; render(); } }, `${label} ${n}`);
-  $('top').replaceChildren(h('h1', null, 'Progress Map'), ...(state.connected ? [
+  $('top').replaceChildren(h('h1', null, 'Progress Map'), ...(state.connected && state.home ? [
     h('div', { className: 'group', role: 'group', 'aria-label': 'Show projects by status' }, tab('all', 'All', state.projects.length),
       Object.entries(STATUS).map(([id, label]) => tab(id, label, state.projects.filter((p) => p.status === id).length))),
     h('div', { className: 'end' },
@@ -387,25 +388,60 @@ async function loadRepos() {
   try { state.repos = (await api('GET', 'repos')).repos; } catch (e) { state.repos = []; state.error = e.message; }
   soon();
 }
+// Why GitHub sent someone back without signing them in. The server puts the reason after the #.
+const SIGN_IN_FAILED = { denied: 'You cancelled signing in on GitHub.', expired: 'That sign-in took too long or was started in another browser. Try again.', failed: "GitHub didn't complete the sign-in. Try again in a moment.", 'not-allowed': "That GitHub account isn't allowed to use this map." };
+const plain = (label, key, onclick) => h('button', { type: 'button', className: 'plain small', 'data-k': key, onclick }, label);
 function connectForm() {
+  const token = state.changing || !state.signIn || state.useToken;
+  return h('div', { className: 'stack' },
+    h('h2', null, !state.changing ? 'Connect to GitHub' : state.kind === 'token' || state.savedToken ? 'Change token' : 'Add a backup token'),
+    !state.changing && state.signIn && h('div', null, 'Your projects and progress come from GitHub. The map can only use the repos you give it.'),
+    !state.changing && state.signIn && h('div', { className: 'group' }, h('a', { className: 'button main', href: '/auth/github', 'data-k': 'sign in' }, 'Sign in with GitHub')),
+    !state.changing && state.signIn && !token && h('div', null, plain('Use a token instead', 'use token', () => { state.useToken = true; render(); $('panel').querySelector('input').focus(); })),
+    token && tokenForm());
+}
+function tokenForm() {
   let input;
-  return h('form', { className: 'stack', onsubmit: submit(() => { const token = input.value; let ok = false; doing('connect', async () => { await api('POST', 'token', { token }); ok = true; Object.assign(state, { connected: true, changing: false }); }).then(() => ok && refresh()); }) },
-    h('h2', null, state.changing ? 'Change token' : 'Connect to GitHub'),
-    state.changing && h('div', null, `Connected as ${state.login}. The current token stays in use until GitHub accepts the new one. Your map is kept.`),
+  const kept = state.session && !state.hosted ? "It's used when you're not signed in." : 'The current token stays in use until GitHub accepts the new one.';
+  return h('form', { className: 'stack', onsubmit: submit(() => { const token = input.value; let ok = false; doing('connect', async () => { await api('POST', 'token', { token }); ok = true; Object.assign(state, { changing: false, useToken: false }); }).then(() => ok && refresh()); }) },
+    state.changing ? h('div', null, kept + ' Your map is kept.') : state.signIn && h('h3', null, 'Use a token instead'),
     h('ol', null,
       h('li', null, h('a', { href: 'https://github.com/settings/personal-access-tokens/new', target: '_blank', rel: 'noreferrer' }, 'Create a fine-grained token'), ' on GitHub.'),
-      h('li', null, 'Under Repository access, choose the repos you want on the map, or all of them.'),
+      h('li', null, 'Under Repository access, choose the repos you want on the map, and a private one to keep the map in.'),
       h('li', null, 'Under Permissions, add Issues and Contents, both with Read and write.'),
       h('li', null, 'Paste the token here.')),
     h('label', { className: 'field' }, 'Token', input = h('input', { type: 'password', required: true, autocomplete: 'off', 'data-k': 'token' })),
     h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy }, state.busy === 'connect' ? 'Checking…' : state.changing ? 'Use this token' : 'Connect'),
-      state.changing && h('button', { type: 'button', onclick: () => { state.changing = false; render(); } }, 'Cancel')),
-    h('div', { className: 'soft small' }, 'The token is saved on this computer and only sent to GitHub.'));
+      (state.changing || state.signIn) && h('button', { type: 'button', onclick: () => { state.changing = state.useToken = false; render(); } }, 'Cancel')),
+    h('div', { className: 'soft small' }, state.hosted ? 'The token is encrypted on the server, used only for this browser, and only sent to GitHub.' : 'The token is saved on this computer and only sent to GitHub.'));
+}
+async function loadHomes() {
+  state.homes = null; render();
+  try { state.homes = (await api('GET', 'homes')).repos; } catch (e) { state.homes = []; state.error = e.message; }
+  soon();
+}
+const giveAccess = () => state.access && h('a', { className: 'small', href: state.access, target: '_blank', rel: 'noreferrer' }, 'Choose which repos the app can use');
+// Which private repo the map is kept in: the first thing to choose, and in the settings after that.
+let picked = '', copy = true;
+function homeForm() {
+  const repos = (state.homes || []).filter((r) => r !== state.home), first = !state.home;
+  if (!repos.includes(picked)) picked = '';
+  return h('form', { className: 'stack', onsubmit: submit(() => { let ok = false; doing('home', async () => { await api('PUT', 'home', { repo: picked, copy: !first && copy }); ok = true; Object.assign(state, CLOSED, { sel: null, none: false }); view.ready = false; }).then(() => ok && refresh()); }) },
+    h('h2', null, first ? 'Where should your map be kept?' : 'Keep the map in another repo'),
+    h('div', null, 'The map is one file, map.json, in a private repo of yours. Every change is a commit there. If the repo already has a map, that one is opened.'),
+    !state.homes ? h('div', { className: 'soft' }, 'Loading your private repos…')
+      : repos.length ? h('label', { className: 'field' }, 'Private repo', h('select', { required: true, 'data-k': 'home', onchange: (e) => { picked = e.target.value; render(); } }, h('option', { value: '', selected: !picked }, 'Choose a repo'), repos.map((r) => h('option', { value: r, selected: r === picked }, r))))
+        : h('div', null, `The app can't use any ${first ? '' : 'other '}private repos yet. Create one, and give the app access to it.`),
+    !first && h('label', { className: 'check' }, h('input', { type: 'checkbox', 'data-k': 'copy', checked: copy, style: { accentColor: 'var(--mat)' }, onchange: (e) => { copy = e.target.checked; } }), h('span', null, 'Copy this map there', h('span', { className: 'soft small hint' }, `Unless the repo already has one. The file in ${state.home} is left as it is.`))),
+    h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy || !picked }, state.busy === 'home' ? 'Opening…' : 'Use this repo'),
+      !first && h('button', { type: 'button', onclick: () => { state.choosing = false; render(); } }, 'Cancel')),
+    h('div', { className: 'part' }, h('a', { className: 'small', href: 'https://github.com/new?visibility=private', target: '_blank', rel: 'noreferrer' }, 'Create a private repo on GitHub'), giveAccess(),
+      h('div', null, plain('Look for repos again', 'homes again', () => loadHomes())), first && h('div', null, plain(leaving().label, 'leave', leave))));
 }
 const repoField = (label, hint, input) => h('div', { className: 'part' },
   h('label', { className: 'field' }, label, h('span', { className: 'soft small' }, hint, ' ', state.repos ? `${state.repos.length} ${state.repos.length === 1 ? 'repo' : 'repos'} to choose from.` : 'Loading your repos…'), input),
   h('datalist', { id: 'repos' }, (state.repos || []).map((r) => h('option', { value: r }))),
-  h('a', { className: 'small', href: 'https://github.com/new', target: '_blank', rel: 'noreferrer' }, 'Create a repo on GitHub'));
+  h('a', { className: 'small', href: 'https://github.com/new', target: '_blank', rel: 'noreferrer' }, 'Create a repo on GitHub'), giveAccess());
 function attachForm(p) {
   return h('form', { className: 'part', onsubmit: submit(() => doing('attach', async () => {
     const { project } = await api('POST', 'projects/repo', { id: p.id, repo: state.attach });
@@ -454,9 +490,26 @@ function settingsForm() {
           placeAutomatically(); render(); fit(); place();
         } }, 'Place everything automatically')),
         !placed && h('div', { className: 'soft small' }, "You haven't moved anything yet, so the app places everything."))],
-    h('div', { className: 'part' }, h('h3', null, 'GitHub'), h('div', null, `Connected as ${state.login}. The token is saved on this computer only.`),
-      h('div', { className: 'group' }, h('button', { type: 'button', 'data-k': 'change token', onclick: () => { state.changing = true; render(); $('panel').querySelector('input').focus(); } }, 'Change token'),
-        h('button', { type: 'button', 'data-k': 'disconnect', onclick: disconnect }, 'Disconnect'))));
+    h('div', { className: 'part' }, h('h3', null, 'Where the map is kept'),
+      h('div', null, 'In map.json in your private repo ', h('a', { href: `https://github.com/${state.home}`, target: '_blank', rel: 'noreferrer' }, state.home), '.'),
+      h('div', { className: 'group' }, h('button', { type: 'button', 'data-k': 'choose home', onclick: () => { state.choosing = true; loadHomes(); } }, 'Choose another repo'))),
+    h('div', { className: 'part' }, h('h3', null, 'GitHub'),
+      h('div', null, state.kind === 'github' ? `Signed in as ${state.login}.` : `Connected as ${state.login} with a token.${state.hosted ? '' : " It's saved on this computer only."}`), giveAccess(),
+      h('div', { className: 'group' },
+        state.kind !== 'github' && state.signIn && h('a', { className: 'button', href: '/auth/github', 'data-k': 'sign in' }, 'Sign in with GitHub'),
+        state.kind !== 'github' && changeToken('Change token'), h('button', { type: 'button', 'data-k': 'leave', onclick: leave }, leaving().label))),
+    state.kind === 'github' && !state.hosted && h('div', { className: 'part' }, h('h3', null, 'Backup token'),
+      h('div', null, state.savedToken ? "Saved on this computer. It's used when you're not signed in." : "None. If you add one, the map still works when you're not signed in."),
+      h('div', { className: 'group' }, changeToken(state.savedToken ? 'Change token' : 'Add a token'),
+        state.savedToken && h('button', { type: 'button', 'data-k': 'drop token', onclick: () => { if (confirm('Delete the backup token from this computer?')) doing('drop', async () => { await api('DELETE', 'token', { saved: true }); state.savedToken = false; }); } }, 'Delete token'))));
+}
+const changeToken = (label) => h('button', { type: 'button', 'data-k': 'change token', onclick: () => { state.changing = true; render(); $('panel').querySelector('input').focus(); } }, label);
+const leaving = () => state.session
+  ? { label: 'Sign out', ask: `Sign out of the map in this browser?${state.savedToken ? ' The backup token on this computer is used after that.' : ''} Your map is kept.` }
+  : { label: 'Disconnect', ask: 'Disconnect from GitHub? The saved token is deleted from this computer. Your map is kept.' };
+function leave() {
+  let ok = false;
+  if (confirm(leaving().ask)) doing('leave', async () => { await api('DELETE', 'token', {}); ok = true; changes.reset([]); Object.assign(state, CLOSED, { connected: false, home: null, sel: null, none: false }); view.ready = false; }).then(() => ok && refresh());
 }
 function groupForm(name) {
   let input;
@@ -527,14 +580,12 @@ function details(p) {
       !state.part && h('select', { 'aria-label': 'Part for the new issue', 'data-k': 'draftKind', onchange: (e) => { state.draftKind = e.target.value; render(); } }, Object.entries(KIND).map(([id, [label]]) => h('option', { value: id, selected: id === kind }, label))),
       h('button', null, state.part ? `Create in ${KIND[kind][0]}` : 'Create on GitHub')));
 }
-function disconnect() {
-  if (confirm('Disconnect from GitHub? The saved token is deleted from this computer. Your map is kept.')) doing('disconnect', async () => { await api('DELETE', 'token', {}); changes.reset([]); Object.assign(state, CLOSED, { connected: false, sel: null }); });
-}
 function drawPanel() {
   const p = current();
   $('panel').replaceChildren(
     !state.loaded ? h('p', { className: 'soft' }, 'Reading GitHub…')
       : state.connected === false || state.changing ? connectForm()
+        : state.connected && (!state.home || state.choosing) ? homeForm()
         : state.settings && state.connected ? settingsForm()
         : state.connected === null || state.problem ? h('div', { className: 'stack' }, h('h2', null, "Can't load the map"), h('div', null, state.problem || 'The message at the top says why.'),
           h('button', { type: 'button', className: 'main', disabled: !!state.busy, onclick: () => refresh() }, 'Try again'))
@@ -639,4 +690,6 @@ $('in').onclick = () => zoom(1.2);
 $('out').onclick = () => zoom(1 / 1.2);
 $('center').onclick = () => { fit(); place(); };
 new ResizeObserver(resized).observe($('map'));
-refresh().then(() => { if (current() && !current().repo) loadRepos(); setTimeout(() => $("world").classList.remove("held"), 50); }); // no slide-in on load
+const failed = SIGN_IN_FAILED[location.hash.replace('#signin-', '')];
+if (failed) history.replaceState(null, '', '/');
+refresh().then(() => { if (failed && !state.error) { state.error = failed; render(); } if (current() && !current().repo) loadRepos(); setTimeout(() => $("world").classList.remove("held"), 50); }); // no slide-in on load

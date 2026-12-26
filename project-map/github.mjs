@@ -4,7 +4,7 @@ export const KINDS = {
   electronics: { label: 'electronics', color: 'ee8a2e' },
   build: { label: 'build', color: 'a8437f' },
 };
-const API = process.env.GITHUB_API || 'https://api.github.com';
+const API = process.env.GITHUB_API || 'https://api.github.com', WEB = process.env.GITHUB_WEB || 'https://github.com';
 const BATCH = 20;
 
 export class GitHubError extends Error {
@@ -28,23 +28,48 @@ export async function call(token, method, path, body) {
   throw Object.assign(failure(res, data), { http: res.status });
 }
 function failure(res, data) {
-  if (res.status === 401) return new GitHubError('GitHub rejected the token. It may have expired, so connect again with a new one.', 401);
+  if (res.status === 401) return new GitHubError('GitHub no longer accepts this sign-in or token. It may have expired, so connect again.', 401);
   if (res.status === 429 || res.headers.get('x-ratelimit-remaining') === '0') return new GitHubError('GitHub is limiting requests right now. Try again in a few minutes.', 429);
-  if (res.status === 403 || res.status === 404) return new GitHubError("Your token can't do that in this repo. Check that it includes the repo, with read and write access to issues.", 403);
+  if (res.status === 403 || res.status === 404) return new GitHubError("The app can't do that in this repo. Check that your sign-in or token includes the repo, with read and write access to issues.", 403);
   if (res.status === 410) return new GitHubError('Issues are turned off in this repo. Turn them on in its GitHub settings.', 410);
   return new GitHubError(`GitHub answered with an error: ${data?.message || res.status}`, res.status === 422 ? 422 : 502);
 }
 
 export const whoAmI = async (token) => (await call(token, 'GET', '/user')).login;
 
-export async function listRepos(token) {
+// Signing in. exchange turns a code or a refresh token into access: { token, refresh, expires }.
+export const authorizeUrl = (app, params) => `${WEB}/login/oauth/authorize?${new URLSearchParams({ client_id: app.id, ...params })}`;
+export async function exchange(app, params) {
+  let data;
+  try {
+    const res = await fetch(`${WEB}/login/oauth/access_token`, { method: 'POST', headers: { Accept: 'application/json', 'User-Agent': 'progress-map' }, body: new URLSearchParams({ client_id: app.id, client_secret: app.secret, ...params }), signal: AbortSignal.timeout(20000) });
+    data = await res.json();
+  } catch { throw new GitHubError("Couldn't reach GitHub to sign in. Try again in a moment."); }
+  if (typeof data?.access_token !== 'string') throw Object.assign(new GitHubError(`GitHub refused the sign-in: ${data?.error || 'no reason given'}`, 401), { refused: ['bad_refresh_token', 'bad_verification_code'].includes(data?.error) });
+  return { token: data.access_token, refresh: data.refresh_token || null, expires: data.expires_in ? Date.now() + data.expires_in * 1000 : null };
+}
+export const cancelToken = (app, token) => fetch(`${API}/applications/${app.id}/token`, {
+  method: 'DELETE', headers: { Authorization: `Basic ${Buffer.from(`${app.id}:${app.secret}`).toString('base64')}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': 'progress-map' },
+  body: JSON.stringify({ access_token: token }), signal: AbortSignal.timeout(10000),
+});
+
+async function pages(token, path, pick = (x) => x) {
   const all = [];
   for (let page = 1; page <= 10; page++) {
-    const batch = await call(token, 'GET', `/user/repos?per_page=100&sort=pushed&page=${page}`);
-    all.push(...batch.filter((r) => !r.archived && r.has_issues).map((r) => r.full_name));
+    const batch = pick(await call(token, 'GET', `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`));
+    all.push(...batch);
     if (batch.length < 100) break;
   }
   return all;
+}
+// The repos the app may use. After signing in, those are the ones the GitHub App was given.
+export async function listRepos({ token, kind }) {
+  let all;
+  if (kind === 'github') {
+    const installed = await pages(token, '/user/installations', (r) => r.installations);
+    all = (await Promise.all(installed.map((i) => pages(token, `/user/installations/${i.id}/repositories`, (r) => r.repositories)))).flat();
+  } else all = await pages(token, '/user/repos?sort=pushed');
+  return all.filter((r) => !r.archived).map((r) => ({ name: r.full_name, issues: r.has_issues, secret: r.private && r.permissions?.push !== false }));
 }
 
 const FIELDS = 'number title url updatedAt labels(first: 30) { nodes { name } }';
@@ -90,7 +115,7 @@ export async function readProjects(token, all) {
     if (!data) throw new GitHubError(`GitHub answered with an error: ${errors?.[0]?.message || 'no data'}`);
     group.forEach((p, i) => {
       const repo = data[`r${i}`];
-      read.set(p, repo ? shape(p, repo) : empty(p, "GitHub can't find this repo, or your token doesn't include it."));
+      read.set(p, repo ? shape(p, repo) : empty(p, "GitHub can't find this repo, or your sign-in or token doesn't include it."));
     });
   }
   return all.map((p) => ({ ...p, ...(read.get(p) || empty(p, null)) }));

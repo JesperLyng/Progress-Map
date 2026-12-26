@@ -12,7 +12,7 @@ const PORT = 4791, base = `http://localhost:${PORT}`;
 const FIRST = { repo: 'you/recipe-box', name: 'Recipe box', area: 'Web and apps', kinds: ['code'], status: 'waiting', next: 2 };
 let gh, dir, app;
 const start = () => new Promise((resolve) => {
-  const env = { ...process.env, PORT, MAP_DATA: dir, GITHUB_API: gh.url }; delete env.GITHUB_TOKEN;
+  const env = { ...process.env, PORT, MAP_DATA: dir, GITHUB_API: gh.url, ...Object.fromEntries(['PUBLIC_URL', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'GITHUB_APP_SLUG', 'GITHUB_TOKEN'].map((k) => [k, ''])) };
   app = spawn(process.execPath, ['server.mjs'], { env, cwd: import.meta.dirname, stdio: ['ignore', 'pipe', 'inherit'] });
   app.stdout.once('data', resolve);
 });
@@ -31,6 +31,8 @@ test('connects, and keeps the token encrypted across a restart', async () => {
   assert.equal((await api('GET', 'repos')).status, 401);
   assert.equal((await api('POST', 'token', { token: 'github_pat_wrong' })).status, 401);
   assert.equal((await api('POST', 'token', { token: 'github_pat_fake' })).login, 'you');
+  assert.equal((await api('GET', 'map')).home, null);
+  assert.equal((await api('PUT', 'home', { repo: 'you/ProgressMapData' })).status, 200);
   if (process.platform === 'win32') assert(!(await readFile(path.join(dir, 'token'), 'utf8')).includes('fake'));
   await stop(); await start();
   assert.equal((await api('GET', 'map')).connected, true);
@@ -66,7 +68,7 @@ test('the project list is kept on GitHub, not on this computer', async () => {
 `);
   assert.deepEqual(gh.log.filter(([m]) => m === 'PUT').map(([, , b]) => b.message), ['Add Recipe box', 'Set Recipe box to waiting']);
   assert.equal(gh.repos['you/ProgressMapData'].length, 0);
-  assert.deepEqual(await readdir(dir), ['token']);
+  assert.deepEqual((await readdir(dir)).sort(), ['homes.json', 'token']);
 });
 test('edits made on GitHub show up, and unknown parts of the file are kept', async () => {
   byHand((d) => { Object.assign(d.projects[0], { group: 'Kitchen', status: 'resting', mine: 'My own notes' }); d.extra = [1]; });
@@ -101,7 +103,7 @@ test('a missing or public data repo is explained, not written to', async () => {
   gh.hidden.public = true;
   assert.match((await api('GET', 'map')).problem, /is public/);
   gh.hidden.public = false; delete gh.repos['you/ProgressMapData'];
-  assert.match((await api('GET', 'map')).problem, /can't find you\/ProgressMapData/);
+  assert.match((await api('GET', 'map')).problem, /can't open you\/ProgressMapData/);
   gh.repos['you/ProgressMapData'] = kept;
   assert.equal(gh.log.length, before);
 });
@@ -121,7 +123,7 @@ test('adds a project and counts issues by label', async () => {
   assert.deepEqual(['code', 'electronics', 'build'].map((k) => part(project, k)), [[1, 1], [1, 1], [0, 1]]);
   assert.equal((await api('POST', 'projects', { repo, kinds: ['code'] })).status, 400);
   assert.equal((await api('POST', 'projects', { repo: 'you/nope', kinds: ['code'] })).status, 400);
-  assert.equal((await api('GET', 'repos')).repos.length, 2);
+  assert.equal((await api('GET', 'repos')).repos.join(), 'you/recipe-box,you/garden-shed,you/other-notes');
 });
 test('creates issues with the right labels', async () => {
   const a = await api('POST', 'issues', { id: await idOf(repo), title: 'Seal against damp', kind: 'build' });
