@@ -274,8 +274,9 @@ function reveal() {
   const ends = [n.x - n.side * 116, n.x + n.side * 346].sort((a, b) => a - b), ys = [n.cy - 46, n.cy + 46, ...L.twigs.flatMap((t) => [t.cy - 40, t.cy + 40])];
   view.x += shift(...ends, view.x, $('map').clientWidth); view.y += shift(Math.min(...ys), Math.max(...ys), view.y, $('map').clientHeight);
 }
-function zoom(by) {
-  const k = Math.min(2.2, Math.max(0.3, view.k * by)), cx = view.W / 2, cy = view.H / 2;
+// The point (cx, cy) stays where it is on screen: the middle for the buttons, the fingers for a pinch.
+function zoom(by, cx = view.W / 2, cy = view.H / 2) {
+  const k = Math.min(2.2, Math.max(0.3, view.k * by));
   Object.assign(view, { x: cx - (cx - view.x) * k / view.k, y: cy - (cy - view.y) * k / view.k, k, auto: false }); place();
 }
 function resized() {
@@ -543,7 +544,22 @@ function render() {
 
 // Moving around the map, and moving groups and projects on it
 let drag = null;
+const fingers = new Map(); // touch points on the map, by pointer id
+const pinch = () => {
+  const [[ax, ay], [bx, by]] = [...fingers.values()], box = $('map').getBoundingClientRect();
+  return { apart: Math.max(1, Math.hypot(ax - bx, ay - by)), x: (ax + bx) / 2 - box.x, y: (ay + by) / 2 - box.y };
+};
 $('map').addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') {
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.size === 2) { // a second finger turns a drag into a pinch, and puts back what was being dragged
+      const moving = !!state.moving;
+      drag = state.moving = null; $('map').classList.remove('moving'); $('world').classList.add('held');
+      for (const id of fingers.keys()) $('map').setPointerCapture(id);
+      if (moving) render();
+    }
+    if (fingers.size > 1) return;
+  }
   if (drag || e.button !== 0) return;
   const key = e.target.closest('.area, .node')?.dataset.k;
   const area = L.areas.find((a) => 'area ' + a.name === key), node = L.nodes.find((n) => 'node ' + n.p.id === key), thing = area || node;
@@ -552,6 +568,11 @@ $('map').addEventListener('pointerdown', (e) => {
   if (!thing) { $('map').setPointerCapture(e.pointerId); $('world').classList.add('held'); }
 });
 $('map').addEventListener('pointermove', (e) => {
+  if (fingers.size > 1 && fingers.has(e.pointerId)) {
+    const from = pinch(); fingers.set(e.pointerId, [e.clientX, e.clientY]); const to = pinch();
+    if (fingers.size === 2) { view.x += to.x - from.x; view.y += to.y - from.y; zoom(to.apart / from.apart, to.x, to.y); }
+    return;
+  }
   if (e.pointerId !== drag?.id) return;
   const dx = e.clientX - drag.from[0], dy = e.clientY - drag.from[1], { area, node, thing } = drag;
   if (!drag.moved) {
@@ -568,6 +589,7 @@ $('map').addEventListener('pointermove', (e) => {
   drawMap();
 });
 for (const type of ['pointerup', 'pointercancel']) $('map').addEventListener(type, (e) => {
+  if (fingers.delete(e.pointerId) && !drag && !fingers.size) $('world').classList.remove('held');
   if (e.pointerId !== drag?.id) return;
   const { area, node, thing, moved, click, pins } = drag, now = state.moving;
   drag = state.moving = null; $('world').classList.remove('held'); $('map').classList.remove('moving');
@@ -576,6 +598,16 @@ for (const type of ['pointerup', 'pointercancel']) $('map').addEventListener(typ
     if (type === 'pointerup' && String(at) !== String(place(pins))) { view.auto = false; moveOnMap(area ? { group: area.name } : { project: node.p.id }, at, pins); } else render();
   } else if (type === 'pointerup' && click && !moved && (state.sel !== null || state.group !== null)) { Object.assign(state, { sel: null, part: null, group: null, none: true }); render(); }
 });
+// Browsers report a trackpad pinch as a wheel with Ctrl held. Ctrl with a mouse wheel works the same way.
+let settle;
+$('map').addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault(); // otherwise the browser zooms the whole page
+  if (drag || fingers.size) return;
+  const box = $('map').getBoundingClientRect(), delta = Math.max(-18, Math.min(18, e.deltaY * (e.deltaMode ? 16 : 1)));
+  $('world').classList.add('held'); clearTimeout(settle); settle = setTimeout(() => { if (!drag && !fingers.size) $('world').classList.remove('held'); }, 150);
+  zoom(Math.exp(-delta / 100), e.clientX - box.x, e.clientY - box.y);
+}, { passive: false });
 $('in').onclick = () => zoom(1.2);
 $('out').onclick = () => zoom(1 / 1.2);
 $('center').onclick = () => { fit(); place(); };

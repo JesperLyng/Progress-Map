@@ -41,10 +41,10 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 .area{width:128px;height:52px;padding:4px 8px;display:grid;place-items:center;text-align:center;border-radius:6px;background:var(--deep);color:#fff;font-weight:600;line-height:1.15;overflow:hidden;overflow-wrap:anywhere}
 .area,.node{cursor:grab}.moving,.moving .area,.moving .node{cursor:grabbing}
 .area:hover{background:#0a231e}
-.area[aria-pressed=true]{background:var(--deep);border:3px solid var(--mark)}
+.area[aria-pressed=true]{background:var(--deep);box-shadow:inset 0 0 0 3px var(--mark)}
 .node{width:232px;height:72px;padding:0 6px 0 8px;display:flex;align-items:center;gap:8px;text-align:left;border:2px solid #fff;border-radius:36px 10px 10px 36px;background:#fff}
 .node.resting{border:2px dashed #6c7d76;background:#dbe5e0}
-.node[aria-pressed=true]{border:4px solid var(--mark);background:#fff;color:inherit}
+.node[aria-pressed=true]{border:2px solid var(--mark);box-shadow:inset 0 0 0 2px var(--mark);background:#fff;color:inherit}
 .node.dim{opacity:.3}
 .ring{flex:none;width:52px;height:52px;border-radius:50%;display:grid;place-items:center}
 .ring b{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#fff;font-size:14px;font-weight:600}
