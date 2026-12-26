@@ -39,7 +39,7 @@ To move a project or idea to another group, change its Group under Edit. A new n
 
 ## Super groups
 
-A super group is an oval around related groups, such as Personal around Boat, House and Garden. Click a group and type a name under Super group to make one. Click the super group's name on the map to rename it, choose its color and groups, or remove it, and drag the name to move all its groups together. A super group exists as long as it has groups.
+A super group is an oval around related groups, such as Personal around Boat, House and Garden. Click a group and type a name under Super group to make one. You can also drag a group onto a super group to add it, unless it's already in one. Click the super group's name on the map to rename it, choose its color and groups, or remove it, and drag the name to move all its groups together. A super group exists as long as it has groups.
 
 ## Deleting
 
