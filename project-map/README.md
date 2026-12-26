@@ -24,6 +24,7 @@ Every save is a commit, so the history of `map.json` shows what changed, and you
 
 - **`settings.snap`:** `false` turns off snapping to the grid.
 - **`groups`:** `position` says how far right of and below the middle of the map a group is. The middle is only a point to measure from and isn't shown. Until you first drag something there are none, and the app places the groups itself. `superGroup` is the name of the super group it's in, if any.
+- **`superGroups`:** the colors you've chosen, such as `"#8fd3ff"`. The others get one from the app.
 - **`projects`:** `position` says how far right of and below the middle of its group a project is. It's only there in groups you've arranged, by dragging the group or one of its projects; otherwise the projects are stacked beside the group. `parts` lists what the project involves, main part first. `repo` is `null` until you attach one. `nextIssue` is the number of the chosen issue. `description` is what you wrote in the app. Without it, the app shows the repo's own description, which it never changes.
 
 Drag a group on the map to move it with its projects, or drag a single project. They snap to the grid, unless you hold Shift.
@@ -34,7 +35,7 @@ If there is no `map.json`, the map starts empty, and adding a project creates th
 
 ## Super groups
 
-A super group is an oval around related groups, such as Personal around Boat, House and Garden. Click a group and type a name under Super group to make one. Click the super group's name on the map to rename it, choose its groups or remove it, and drag the name to move all its groups together. A super group exists as long as it has groups.
+A super group is an oval around related groups, such as Personal around Boat, House and Garden. Click a group and type a name under Super group to make one. Click the super group's name on the map to rename it, choose its color and groups, or remove it, and drag the name to move all its groups together. A super group exists as long as it has groups.
 
 ## Deleting
 

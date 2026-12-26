@@ -1,6 +1,7 @@
 // A map lives in one file, map.json, in a private GitHub repo that its owner chose. Every save is a commit there.
 // me: { token, login, home }, where home is that repo.
 //   settings: { snap? }   groups: [{ name, position?, superGroup? }]
+//   superGroups: [{ name, color }], only those with a chosen color
 //   projects: [{ id, name, description?, group, position?, status, repo, parts, nextIssue }]
 //   An idea is in the same list, as { id, name, description?, group, position?, idea: true }.
 // A group's position is counted from the middle of the map, a project's from the middle of its group.
@@ -18,16 +19,19 @@ function mine({ login, home }) {
   if (!maps.has(key)) maps.set(key, { file: null, queue: Promise.resolve() });
   return maps.get(key);
 }
-const settingsOf = ({ settings, groups, projects }) => ({
+const settingsOf = ({ settings, groups, superGroups, projects }) => ({
   snap: settings.snap !== false,
   positions: Object.fromEntries(groups.filter((g) => isPosition(g.position)).map((g) => [g.name, g.position.map(Math.round)])),
   supers: Object.fromEntries(groups.filter(superOf).map((g) => [g.name, superOf(g)])),
+  colors: Object.fromEntries(colored(superGroups).map((s) => [s.name, s.color.toLowerCase()])),
   offsets: Object.fromEntries(projects.filter((p) => isPosition(p.position)).map((p) => [p.id, p.position.map(Math.round)])),
 });
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const superOf = (g) => typeof g.superGroup === 'string' ? g.superGroup.trim() : '';
+const colored = (list) => Array.isArray(list) ? list.filter((s) => isObject(s) && typeof s.name === 'string' && isColor(s.color)) : [];
+export const isColor = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 const isPosition = (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite);
 
 // What the app works with. note: the description written here, or null to show the repo's own.
@@ -68,6 +72,8 @@ function complete(data) {
 function tidyGroups(data) {
   const used = [...new Set(data.projects.map(groupOf))];
   data.groups = [...data.groups.filter((g) => used.includes(g.name)), ...used.filter((name) => !data.groups.some((g) => g.name === name)).map((name) => ({ name }))];
+  if (Array.isArray(data.superGroups)) data.superGroups = data.superGroups.filter((s) => data.groups.some((g) => superOf(g) === s?.name));
+  if (!data.superGroups?.length) delete data.superGroups;
 }
 
 const refused = (home) => (e) => {
@@ -187,8 +193,16 @@ export const renameSuperGroup = (me, from, to) => edit(me, (data) => {
   const inside = data.groups.filter((g) => superOf(g) === from);
   if (!from || !inside.length) throw new GitHubError(`That super group ${GONE}`, 400);
   const name = to && superName(data.groups.filter((g) => !inside.includes(g)), to);
+  const joins = data.groups.some((g) => !inside.includes(g) && superOf(g) === name), own = colored(data.superGroups).find((s) => s.name === from);
+  if (own && name && !joins) own.name = name; // joining another one gives up the color
   for (const g of inside) if (name) g.superGroup = name; else delete g.superGroup;
   return [name ? `Rename the super group ${from} to ${name}` : `Remove the super group ${from}`, name];
+});
+export const colorSuperGroup = (me, name, color) => edit(me, (data) => {
+  if (!name || !data.groups.some((g) => superOf(g) === name)) throw new GitHubError(`That super group ${GONE}`, 400);
+  const others = Array.isArray(data.superGroups) ? data.superGroups : [], own = others.find((s) => isObject(s) && s.name === name);
+  if (own) own.color = color; else data.superGroups = [...others, { name, color }];
+  return [`Change the color of the super group ${name}`];
 });
 export const moveSuperGroup = (me, name, [dx, dy], pins) => edit(me, (data) => {
   pin(data, pins);

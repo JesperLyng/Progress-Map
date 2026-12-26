@@ -297,6 +297,11 @@ test('groups can be put in super groups, which move as one', async () => {
   assert.deepEqual([group('Boat').position, group('Garden').position, group('Robots').position, entry(ids[0]).position, says()], [[40, -40], [240, 0], [-400, 0], [223, 0], 'Move the super group My life']);
   for (const bad of [{ by: [1] }, { by: undefined }, { superGroup: 'Nope' }, { superGroup: '' }, { pins: null }]) assert.equal((await api('PATCH', 'positions', { superGroup: 'My life', by: [40, 40], pins, ...bad })).status, 400, JSON.stringify(bad));
 
+  for (const [superGroup, color] of [['My life', '#8FD3FF'], ['Work', '#102030']]) assert.equal((await api('PATCH', 'supergroups', { superGroup, color })).status, 200);
+  assert.equal(says(), 'Change the color of the super group Work');
+  assert.deepEqual((await settings()).colors, { 'My life': '#8fd3ff', Work: '#102030' });
+  for (const bad of [{ color: 'red' }, { color: '#fff' }, { color: null }, { color: '#8fd3ff;x' }, { superGroup: 'Nope', color: '#ffffff' }]) assert.equal((await api('PATCH', 'supergroups', { superGroup: 'Work', ...bad })).status, 400, JSON.stringify(bad));
+
   await api('PATCH', 'groups', { group: 'Boat', name: 'Ship' }); // a renamed group stays in it
   assert.equal(group('Ship').superGroup, 'My life');
   assert.equal((await api('PATCH', 'supergroups', { superGroup: 'My life', name: 'Personal' })).name, 'Personal');
@@ -304,10 +309,12 @@ test('groups can be put in super groups, which move as one', async () => {
   assert.equal((await api('PATCH', 'supergroups', { superGroup: 'My life', name: 'x' })).status, 400);
   assert.equal((await api('PATCH', 'supergroups', { superGroup: 'Work', name: 'personal' })).name, 'Personal'); // joins the other one
   assert.deepEqual((await settings()).supers, { Ship: 'Personal', Garden: 'Personal', Robots: 'Personal' });
+  assert.deepEqual(saved().superGroups, [{ name: 'Personal', color: '#8fd3ff' }]); // the color follows the name
   await api('PATCH', 'groups', { group: 'Robots', superGroup: '' });
   assert.equal(says(), 'Take Robots out of the super group Personal');
   assert.equal((await api('DELETE', 'supergroups', { superGroup: 'Personal' })).status, 200);
   assert.deepEqual([(await settings()).supers, group('Ship')], [{}, { name: 'Ship', position: [40, -40] }]);
+  assert.equal('superGroups' in saved(), false);
   for (const id of ids) await api('DELETE', 'projects', { id });
   await api('DELETE', 'positions', {});
 });

@@ -4,7 +4,7 @@ const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics'
 const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
 const LISTED = 8;
 const $ = (id) => document.getElementById(id);
-const state = { loaded: false, connected: null, problem: '', login: '', kind: '', session: false, savedToken: false, signIn: false, hosted: false, home: null, access: null, homes: null, useToken: false, projects: [], at: null, sel: null, last: null, none: false, part: null, group: null, superGroup: null, positions: {}, offsets: {}, supers: {}, moving: null, filter: 'all', adding: false, changing: false, choosing: false, settings: false, edit: null, serious: null, busy: '', error: '', snap: true, repos: null, attach: '', draft: '', draftKind: '', form: blank() };
+const state = { loaded: false, connected: null, problem: '', login: '', kind: '', session: false, savedToken: false, signIn: false, hosted: false, home: null, access: null, homes: null, useToken: false, projects: [], at: null, sel: null, last: null, none: false, part: null, group: null, superGroup: null, positions: {}, offsets: {}, supers: {}, colors: {}, trying: null, moving: null, filter: 'all', adding: false, changing: false, choosing: false, settings: false, edit: null, serious: null, busy: '', error: '', snap: true, repos: null, attach: '', draft: '', draftKind: '', form: blank() };
 const CLOSED = { group: null, superGroup: null, adding: false, changing: false, choosing: false, settings: false }; // what the panel can show instead of the selected project
 const changes = createChanges(() => soon());
 const view = { k: 1, x: 0, y: 0, W: 0, H: 0, auto: true, ready: false };
@@ -76,8 +76,8 @@ const refresh = () => doing('refresh', async () => {
 const current = () => state.projects.find((p) => p.id === state.sel);
 
 // Edits. Each one shows right away and is undone if GitHub doesn't accept it (see changes.js).
-const MAP = 'map'; // the entry for the map itself, next to the projects: { id, positions, offsets, supers, snap }
-const NO_MAP = { id: MAP, positions: {}, offsets: {}, supers: {}, snap: true };
+const MAP = 'map'; // the entry for the map itself, next to the projects: { id, positions, offsets, supers, colors, snap }
+const NO_MAP = { id: MAP, positions: {}, offsets: {}, supers: {}, colors: {}, snap: true };
 const asList = (r) => [...(r.projects || []), { ...NO_MAP, ...r.settings }];
 const one = (id, fn) => (list) => list.map((p) => p.id === id ? fn(p) : p);
 function change(p, fields, what) {
@@ -164,10 +164,11 @@ function renameGroup(from, typed) {
     failed: () => { if (state.group === name) state.group = from; refresh(); }, // some projects may already have moved
   });
 }
-// A super group is a name on each of its groups: supers = { group: super group }.
+// A super group is a name on each of its groups: supers = { group: super group }. colors has the chosen colors: { super group: color }.
 const tidyName = (typed) => typed.replace(/[,\s]+/g, ' ').trim();
 const superNamed = (name, but) => Object.values(state.supers).find((s) => s !== but && s.toLowerCase() === name.toLowerCase()) || name;
-const within = (group, name) => one(MAP, (m) => { const { [group]: _, ...supers } = m.supers; return { ...m, supers: name ? { ...supers, [group]: name } : supers }; });
+const within = (group, name) => one(MAP, (m) => { const { [group]: _, ...supers } = m.supers; return tidyColors({ ...m, supers: name ? { ...supers, [group]: name } : supers }); });
+const tidyColors = (m) => ({ ...m, colors: Object.fromEntries(Object.entries(m.colors).filter(([s]) => Object.values(m.supers).includes(s))) });
 function putInSuper(group, typed) {
   const to = tidyName(typed), name = to && superNamed(to, Object.values(state.supers).filter((s) => s === state.supers[group]).length === 1 ? state.supers[group] : null);
   if (name === (state.supers[group] || '')) return render();
@@ -177,13 +178,20 @@ function putInSuper(group, typed) {
 function renameSuper(from, typed) {
   const to = tidyName(typed), name = to && superNamed(to, from);
   if (name === from) return;
-  const apply = (name) => one(MAP, (m) => ({ ...m, supers: Object.fromEntries(Object.entries(m.supers).map(([g, s]) => [g, s === from ? name : s]).filter(([, s]) => s)) }));
+  const apply = (name) => one(MAP, (m) => {
+    const { [from]: color, ...colors } = m.colors, joins = Object.values(m.supers).includes(name);
+    return { ...m, colors: color && name && !joins ? { ...colors, [name]: color } : colors, supers: Object.fromEntries(Object.entries(m.supers).map(([g, s]) => [g, s === from ? name : s]).filter(([, s]) => s)) };
+  });
   state.superGroup = name || null;
   changes.run({
     keys: [MAP, 'super ' + (name || from)], what: name ? `rename the super group ${from} to ${name}` : `remove the super group ${from}`, apply: apply(name),
     send: () => name ? api('PATCH', 'supergroups', { superGroup: from, name }) : api('DELETE', 'supergroups', { superGroup: from }), settle: (list, r) => apply(r.name)(list),
     failed: () => { if (name && state.superGroup === name) state.superGroup = from; },
   });
+}
+function colorSuper(name, color) {
+  if (color === state.colors[name]) return render();
+  changes.run({ keys: [MAP, 'super ' + name], what: `change the color of ${name}`, apply: one(MAP, (m) => ({ ...m, colors: { ...m.colors, [name]: color } })), send: () => api('PATCH', 'supergroups', { superGroup: name, color }) });
 }
 function moveSuper(name, groups, by, pins) {
   const apply = one(MAP, (m) => { const n = pinned(m, pins); for (const g of groups) if (n.positions[g]) n.positions[g] = n.positions[g].map((v, i) => v + by[i]); return n; });
@@ -312,7 +320,7 @@ function layout() {
     parts.forEach((part, i) => out.twigs.push({ part, side: on.side, x: on.x, from: on.cy, cy: mid + (i - (parts.length - 1) / 2) * TWIG }));
   }
   out.supers = [...Map.groupBy(groups.filter((g) => state.supers[g.name]), (g) => state.supers[g.name])].map(([name, inside], i) => ({
-    name, groups: inside.map((g) => g.name), color: TINTS[i % TINTS.length],
+    name, groups: inside.map((g) => g.name), color: (state.trying?.name === name && state.trying.color) || state.colors[name] || TINTS[i % TINTS.length][0],
     ...oval([...inside.map((g) => areaBox(g.x, g.y)), ...nodes.filter((n) => inside.includes(n.g)).map((n) => nodeBox(n.x, n.cy))]),
   }));
   // The name sits on the edge of the oval, at the first spot where it covers nothing. It stays there during a drag.
@@ -327,7 +335,13 @@ function layout() {
 }
 // The smallest upright oval around some boxes, with a little room.
 const TURNS = [0, -0.35, 0.35, -0.7, 0.7, Math.PI, -1.05, 1.05, Math.PI - 0.5, Math.PI + 0.5], turns = new Map(); // around the oval from the top, best first
-const TINTS = ['#ffe08a', '#8fd3ff', '#cbb2ff', '#a4f0b8', '#ffab99', '#8ff0e6'];
+// Without a chosen color, super groups get these in turn.
+const TINTS = [['#ffe08a', 'Yellow'], ['#8fd3ff', 'Blue'], ['#cbb2ff', 'Purple'], ['#a4f0b8', 'Green'], ['#ffab99', 'Coral'], ['#8ff0e6', 'Turquoise'], ['#ffa8d5', 'Pink'], ['#e6ebe8', 'White']];
+// Dark or white text, whichever is easier to read on a color.
+function textOn(color) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255).map((v) => v <= 0.04 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? '#17211e' : '#fff';
+}
 function oval(boxes) {
   const edge = (i, pick) => pick(...boxes.map((b) => b[i])), l = edge(0, Math.min), t = edge(1, Math.min), r = edge(2, Math.max), b = edge(3, Math.max), x = (l + r) / 2, y = (t + b) / 2;
   let best;
@@ -456,7 +470,7 @@ function drawMap() {
     ...L.twigs.map((t) => h('button', { type: 'button', className: 'twig', 'data-k': 'part ' + t.part.kind, 'aria-pressed': String(!state.group && !state.adding && !state.settings && state.part === t.part.kind), title: sel.repo ? `Add an issue to ${KIND[t.part.kind][0]}` : 'Attach a repo to add issues', onclick: () => startIssue(t.part.kind), style: { left: px(t.x + (t.side > 0 ? 156 : -346)), top: px(t.cy - 40) } },
       h('span', null, h('span', null, KIND[t.part.kind][0]), h('span', null, sel.repo ? Math.round(share(t.part) * 100) + '%' : '–')), h('div', { className: `note${sel.status === 'waiting' && next(sel)?.kind === t.part.kind ? ' wait' : ''}` }, partNote(sel, t.part)), h('div', { className: 'bar', style: { background: bar(t.part) } }))),
     ...L.supers.map((o) => h('button', {
-      type: 'button', className: 'super', 'data-k': 'super ' + o.name, 'aria-pressed': String(state.superGroup === o.name), 'aria-label': `Edit super group ${o.name}`, title: 'Click to edit, drag to move all its groups', style: { left: px(o.label[0]), top: px(o.label[1]), background: o.color },
+      type: 'button', className: 'super', 'data-k': 'super ' + o.name, 'aria-pressed': String(state.superGroup === o.name), 'aria-label': `Edit super group ${o.name}`, title: 'Click to edit, drag to move all its groups', style: { left: px(o.label[0]), top: px(o.label[1]), background: o.color, color: textOn(o.color) },
       onclick: () => { Object.assign(state, CLOSED, { superGroup: o.name, sel: null, part: null, none: true }); render(); $('panel').querySelector('input').select(); },
     }, o.name, badge(changes.status('super ' + o.name)))));
   place();
@@ -656,6 +670,18 @@ function groupForm(name) {
     h('div', { className: 'part' }, h('h3', null, 'Place on the map'), h('div', { className: 'soft small' }, 'Drag the group to move it with its projects, or drag a single project. ' + snapHint())),
     h('datalist', { id: 'groups' }, [...new Set(state.projects.map((p) => p.area))].map((a) => h('option', { value: a }))));
 }
+// Ready-made colors, or any other. The map shows another color while it's being picked.
+let picking = null;
+const RAINBOW = 'conic-gradient(#ff6b6b, #ffd93d, #6bdc8b, #4dc4ff, #a77bff, #ff6b6b)';
+function colorChoice(name) {
+  const now = L.supers.find((o) => o.name === name).color, own = !TINTS.some(([c]) => c === now);
+  return h('div', { className: 'part', role: 'group', 'aria-labelledby': 'color-title' }, h('h3', { id: 'color-title' }, 'Color'), h('div', { className: 'colors' },
+    TINTS.map(([color, label]) => h('button', { type: 'button', className: 'swatch', 'data-k': 'color ' + color, 'aria-label': label, title: label, 'aria-pressed': String(color === now), style: { background: color }, onclick: () => colorSuper(name, color) })),
+    h('label', { className: `swatch other${own ? ' on' : ''}`, title: 'Another color', style: own ? { backgroundImage: `radial-gradient(circle, ${now} 58%, transparent 61%), ${RAINBOW}` } : { backgroundImage: RAINBOW } },
+      h('input', { type: 'color', value: now, 'aria-label': 'Another color', 'data-k': 'color other', onclick: (e) => { picking = e.target; },
+        oninput: (e) => { picking = e.target; state.trying = { name, color: e.target.value }; drawMap(); },
+        onchange: (e) => { picking = null; colorSuper(name, e.target.value); }, onblur: () => { picking = null; } }))));
+}
 function superForm(name) {
   let input;
   return h('div', { className: 'stack' },
@@ -663,6 +689,7 @@ function superForm(name) {
       h('h2', null, 'Edit super group'),
       h('label', { className: 'field' }, 'Name', input = h('input', { required: true, maxLength: 40, value: name, autocomplete: 'off', 'data-k': 'group name super ' + name })),
       h('div', { className: 'group' }, h('button', { className: 'main' }, 'Rename'), h('button', { type: 'button', onclick: () => { state.superGroup = null; render(); } }, 'Close'))),
+    colorChoice(name),
     h('fieldset', null, h('legend', null, 'Groups in it'), L.areas.map((a) => h('label', { className: 'check' },
       h('input', { type: 'checkbox', 'data-k': 'in super ' + a.name, checked: state.supers[a.name] === name, style: { accentColor: 'var(--mat)' }, onchange: (e) => putInSuper(a.name, e.target.checked ? name : '') }),
       h('span', null, a.name, state.supers[a.name] && state.supers[a.name] !== name && h('span', { className: 'soft small' }, ` in ${state.supers[a.name]}`))))),
@@ -749,17 +776,18 @@ function drawPanel() {
             : state.projects.length ? h('div', { className: 'stack' }, h('h2', null, 'Nothing selected'), h('div', null, 'Click a project or a group on the map to see it here. Double-click an empty spot to write down an idea.'))
             : h('div', { className: 'stack' }, h('h2', null, 'Start your map'), h('div', null, 'Add a project to see its issues and progress, or an idea you want to keep.'), h('button', { type: 'button', className: 'main', onclick: () => startAdding() }, 'Add to the map')));
 }
-// Saves finish at any moment, so hold the redraw while someone is mid-click or has a menu open.
+// Saves finish at any moment, so hold the redraw while someone is mid-click or has a menu or the color picker open.
 let pressed = false, drawing = false, held = 0;
-addEventListener('pointerdown', () => { pressed = true; }, true);
+addEventListener('pointerdown', () => { pressed = true; picking = null; }, true);
 for (const type of ['pointerup', 'pointercancel']) addEventListener(type, () => setTimeout(() => { pressed = false; }), true);
 const menuOpen = () => { try { return document.querySelector('select:open'); } catch { return null; } };
 function soon() {
   clearTimeout(held);
-  if (pressed || menuOpen()) held = setTimeout(soon, 100); else render();
+  if (pressed || menuOpen() || picking?.isConnected) held = setTimeout(soon, 100); else render();
 }
 addEventListener('beforeunload', (e) => { if (changes.pending()) e.preventDefault(); });
 function render() {
+  state.trying = null;
   const all = changes.projects();
   state.projects = all.filter((p) => p.id !== MAP);
   const { id, ...settings } = all.find((p) => p.id === MAP) || NO_MAP;
