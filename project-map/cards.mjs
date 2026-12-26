@@ -1,6 +1,7 @@
 // The project list lives in a private GitHub repo: one open issue ("card") per project.
 //   title: the project's name      labels: "group: House", "status: waiting"
-//   text:  Repo, Parts and Next step lines. Anything else in the text is left alone.
+//   text:  Repo, Parts and Next step lines, and a Description line when the map keeps it. Anything else in the text is left alone.
+// One more issue, without a Repo line, holds the map's settings.
 import { call, ensureLabel, GitHubError, KINDS } from './github.mjs';
 
 const DATA_REPO = 'ProgressMapData'; // looked for in the account the token belongs to
@@ -10,8 +11,12 @@ const NAMES = { code: 'Code', electronics: 'Electronics', build: 'Build' };
 const NOTE = 'Progress Map reads this issue. Change the group and status with labels, and close the issue to take the project off the map.';
 export const DEFAULT_GROUP = 'Other';
 
+const SETTINGS_NOTE = "Progress Map reads this issue. Descriptions can be `repo` (saved to each GitHub repo) or `map` (saved in each project's issue here).";
+export const descriptionsInMap = () => settings?.descriptions === 'map';
+
+let settings = null; // { number, body, descriptions }
 let repo = null, cards = null; // cards: [{ number, body, labels, project }]
-export const forgetCards = () => { repo = cards = null; };
+export const forgetCards = () => { repo = cards = settings = null; };
 export const isDataRepo = (name) => name.split('/')[1]?.toLowerCase() === DATA_REPO.toLowerCase();
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -32,15 +37,21 @@ function read(issue) {
   return {
     number: issue.number, body, labels,
     project: {
-      id: issue.number, repo: name || null, name: issue.title, area: labelled(labels, 'group') || DEFAULT_GROUP, kinds: kinds.length ? kinds : ['code'],
+      id: issue.number, repo: name || null, note: /^Description:/im.test(body) ? line(body, 'Description') : null, name: issue.title, area: labelled(labels, 'group') || DEFAULT_GROUP, kinds: kinds.length ? kinds : ['code'],
       status: STATUSES.includes(status) ? status : 'moving', next: Number(line(body, 'Next step').match(/(?:#|\/issues\/)(\d+)$/)?.[1]) || null,
     },
   };
+}
+function readSettings(issue) {
+  const body = issue.body || '';
+  if (/^Repo:/im.test(body) || !/^Descriptions:/im.test(body) || issue.pull_request) return null;
+  return { number: issue.number, body, descriptions: line(body, 'Descriptions').toLowerCase() === 'map' ? 'map' : 'repo' };
 }
 function write(project, body = `\n${NOTE}`, labels = []) {
   const next = project.next ? `${project.repo}#${project.next}` : 'not chosen';
   let text = setLine(body, 'Next step', next);
   text = setLine(text, 'Parts', project.kinds.map((k) => NAMES[k]).join(', '));
+  text = project.note !== null ? setLine(text, 'Description', project.note) : text.replace(/^Description:.*\r?\n?/im, '');
   text = setLine(text, 'Repo', project.repo ? `https://github.com/${project.repo}` : 'not attached yet');
   const others = labels.filter((l) => !/^(group|status):/i.test(l));
   return { title: project.name, body: text, labels: [`group: ${project.area}`, `status: ${project.status}`, ...others] };
@@ -66,17 +77,28 @@ async function load(token, login) {
   if (!info.private) throw new GitHubError(`${name} is public, so anyone could see your project list. Make it private in its GitHub settings, then refresh.`, 409);
   if (!info.has_issues) throw new GitHubError(`Issues are turned off in ${name}. Turn them on in its GitHub settings, then refresh.`, 409);
   const found = [];
+  let setup = null;
   for (let page = 1; ; page++) {
     const batch = await call(token, 'GET', `/repos/${name}/issues?state=open&sort=created&direction=asc&per_page=100&page=${page}`);
+    setup ??= batch.map(readSettings).find(Boolean) || null;
     for (const card of batch.map(read)) if (card && !hasRepo(found, card.project.repo)) found.push(card);
     if (batch.length < 100) break;
   }
-  repo = name; cards = found;
+  repo = name; cards = found; settings = setup;
 }
 const ready = async (token, login) => { if (!cards) await load(token, login); };
 
 export const readCards = (token, login) => inTurn(async () => { await load(token, login); return list(); });
 export const knownProjects = (token, login) => inTurn(async () => { await ready(token, login); return list(); });
+
+export const keepDescriptionsIn = (token, login, where) => inTurn(async () => {
+  await ready(token, login);
+  if ((settings?.descriptions || 'repo') === where) return;
+  const body = setLine(settings?.body ?? `\n${SETTINGS_NOTE}`, 'Descriptions', where);
+  settings = readSettings(settings
+    ? await call(token, 'PATCH', `/repos/${repo}/issues/${settings.number}`, { body })
+    : await call(token, 'POST', `/repos/${repo}/issues`, { title: 'Map settings', body, labels: [] }));
+});
 
 const cardFor = (id) => {
   const card = cards.find((c) => c.number === id);

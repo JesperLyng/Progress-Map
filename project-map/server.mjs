@@ -1,8 +1,8 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { KINDS, GitHubError, whoAmI, listRepos, readProjects, createIssue, setIssueDone, withIssue } from './github.mjs';
-import { addCard, changeCard, DEFAULT_GROUP, forgetCards, isDataRepo, knownProjects, readCards, removeCard, renameGroup } from './cards.mjs';
+import { KINDS, GitHubError, whoAmI, listRepos, readProjects, createIssue, setDescription, setIssueDone, withIssue } from './github.mjs';
+import { addCard, changeCard, DEFAULT_GROUP, descriptionsInMap, forgetCards, isDataRepo, keepDescriptionsIn, knownProjects, readCards, removeCard, renameGroup } from './cards.mjs';
 import { forgetToken, loadToken, saveToken } from './store.mjs';
 
 const PORT = Number(process.env.PORT) || 4780;
@@ -16,6 +16,7 @@ const need = (ok, message) => { if (!ok) throw new GitHubError(message, 400); };
 const text = (v, max) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const groupText = (v) => text(typeof v === 'string' ? v.replace(/[,\s]+/g, ' ') : v, 40); // GitHub labels can't hold commas
 const isRepo = (v) => /^[\w.-]+\/[\w.-]+$/.test(v);
+const describe = (v) => text(typeof v === 'string' ? v.replace(/[\s\p{Cc}]+/gu, ' ') : v, 350); // GitHub's limits: one line, 350 characters
 function repoText(v) {
   const repo = text(v, 200).replace(/^https:\/\/github\.com\//i, '').replace(/(\.git)?\/?$/, '');
   need(!repo || isRepo(repo), 'Enter the repo as owner/name.');
@@ -27,7 +28,14 @@ async function find(id) {
   need(project, "That project isn't on the map any more. Refresh to see the current ones.");
   return project;
 }
-const live = async (project) => (await readProjects(token, [project]))[0];
+const live = async (project) => (await readProjects(token, [project], descriptionsInMap()))[0];
+// Saves a description in the right place and returns what the project's own issue should hold.
+async function saveDescription(project, description) {
+  if (!project.repo) return description || null;
+  if (descriptionsInMap()) return description;
+  await setDescription(token, project.repo, description);
+  return null;
+}
 // The write has already worked here, so a failed read must not look like a failed save.
 async function after(project, issue, kind, done) {
   const read = await live(project).catch(() => null);
@@ -43,7 +51,7 @@ const routes = {
       if (e.status === 409) return { connected: true, login, projects: [], problem: e.message }; // the data repo needs attention
       throw e;
     }
-    return { connected: true, login, projects: await readProjects(token, projects), fetchedAt: new Date().toISOString() };
+    return { connected: true, login, settings: { descriptions: descriptionsInMap() ? 'map' : 'repo' }, projects: await readProjects(token, projects, descriptionsInMap()), fetchedAt: new Date().toISOString() };
   },
   'POST /api/token': async (b) => {
     const candidate = text(b.token, 500);
@@ -64,9 +72,16 @@ const routes = {
     need(name, 'Give the project a name.');
     const kinds = Object.keys(KINDS).filter((k) => b.kinds?.includes(k));
     need(kinds.length, 'Choose at least one part.');
-    const project = { repo, name, area: groupText(b.area) || DEFAULT_GROUP, kinds, status: 'moving', next: null };
+    const description = describe(b.description);
+    const project = { repo, note: null, name, area: groupText(b.area) || DEFAULT_GROUP, kinds, status: 'moving', next: null };
+    await knownProjects(token, await me()); // the settings come with it
     const read = await live(project);
     need(!repo || read.url, read.error);
+    if (description) {
+      if (b.keepInMap) await keepDescriptionsIn(token, login, 'map');
+      project.note = await saveDescription(project, description);
+      read.description = description;
+    }
     return { project: { ...read, ...await addCard(token, await me(), project) } };
   },
   'POST /api/projects/repo': async (b) => {
@@ -75,19 +90,36 @@ const routes = {
     need(!project.repo, 'This project already has a repo.');
     const read = await live({ ...project, repo });
     need(read.url, read.error);
-    return { project: { ...read, ...await changeCard(token, login, project.id, { repo }) } };
+    // Hand the description over, unless the repo already has its own.
+    let { note } = project, warning, code;
+    if (note && !descriptionsInMap() && read.description === note) {
+      try { await setDescription(token, repo, note); note = null; } catch (e) { code = e.code; warning = `The repo is attached, but its description wasn't saved to GitHub. ${e.message}`; }
+    }
+    return { project: { ...read, ...await changeCard(token, login, project.id, { repo, note }) }, warning, code };
   },
   'PATCH /api/projects': async (b) => {
-    const project = await find(b.id), fields = {};
+    const project = await find(b.id), fields = {}, shown = {};
     if (STATUSES.includes(b.status)) fields.status = b.status;
     if (Number.isInteger(b.next)) fields.next = b.next;
     if (b.name !== undefined) { fields.name = text(b.name, 80); need(fields.name, 'Give the project a name.'); }
     if (b.area !== undefined) { fields.area = groupText(b.area); need(fields.area, 'Give the group a name.'); }
-    need(Object.keys(fields).length, 'There is nothing to change.');
-    return { fields: await changeCard(token, login, project.id, fields) };
+    if (b.description !== undefined) {
+      shown.description = describe(b.description);
+      if (b.keepInMap) await keepDescriptionsIn(token, login, 'map');
+      const note = await saveDescription(project, shown.description);
+      if (note !== project.note) fields.note = note;
+    }
+    const changed = Object.keys(fields).length;
+    need(changed || b.description !== undefined, 'There is nothing to change.');
+    return { fields: { ...(changed && await changeCard(token, login, project.id, fields)), ...shown } };
   },
   'DELETE /api/projects': async (b) => {
     await removeCard(token, await me(), b.id);
+    return {};
+  },
+  'PATCH /api/settings': async (b) => {
+    need(['map', 'repo'].includes(b.descriptions), 'Choose where to keep descriptions.');
+    await keepDescriptionsIn(token, await me(), b.descriptions);
     return {};
   },
   'PATCH /api/groups': async (b) => {
@@ -151,6 +183,6 @@ http.createServer(async (req, res) => {
     json(200, await routes[key](req.method === 'GET' ? {} : await body(req)));
   } catch (e) {
     if (!(e instanceof GitHubError)) console.error(e);
-    json(e instanceof GitHubError ? e.status : 500, { error: e instanceof GitHubError ? e.message : 'Something went wrong in the app. The window it runs in shows the details.' });
+    json(e instanceof GitHubError ? e.status : 500, { code: e instanceof GitHubError ? e.code : undefined, error: e instanceof GitHubError ? e.message : 'Something went wrong in the app. The window it runs in shows the details.' });
   }
 }).listen(PORT, '127.0.0.1', () => console.log(`Progress Map: http://localhost:${PORT}`));

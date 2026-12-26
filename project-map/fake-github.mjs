@@ -8,7 +8,7 @@ export function fakeGitHub(port = 0) {
     'you/garden-shed': [issue(1, 'Lay the base', null, true), issue(2, 'Fit the roof <b>in dry weather</b>')],
   };
   repos['you/ProgressMapData'] = [];
-  const labels = {}, log = [], hidden = { public: false, delay: 0, fail: false };
+  const labels = {}, log = [], about = { 'you/recipe-box': 'All our recipes' }, hidden = { noAdmin: false, public: false, delay: 0, fail: false };
   const node = (i) => ({ number: i.number, title: i.title, url: i.html_url, updatedAt: i.updatedAt, labels: { nodes: i.labels } });
   const server = http.createServer(async (req, res) => {
     let raw = ''; for await (const c of req) raw += c;
@@ -28,13 +28,14 @@ export function fakeGitHub(port = 0) {
         const list = repos[`${b.variables[`o${i}`]}/${b.variables[`n${i}`]}`];
         const pick = (state, label) => list.filter((x) => x.state === state && (!label || x.labels.some((l) => l.name === label)));
         const conn = (l) => ({ totalCount: l.length, nodes: l.map(node) });
-        data[`r${i}`] = list ? { url: 'https://github.com/you/demo', pushedAt: '2026-12-21T10:00:00Z', hasIssuesEnabled: true, open: conn(pick('open')), closed: conn(pick('closed')),
+        data[`r${i}`] = list ? { url: 'https://github.com/you/demo', description: about[`${b.variables[`o${i}`]}/${b.variables[`n${i}`]}`] || null, isPrivate: i > 0, pushedAt: '2026-12-21T10:00:00Z', hasIssuesEnabled: true, open: conn(pick('open')), closed: conn(pick('closed')),
           ...Object.fromEntries(['code', 'electronics', 'build'].flatMap((k) => [[`${k}Open`, conn(pick('open', k))], [`${k}Closed`, conn(pick('closed', k))]])) } : null;
       }
       return send(200, { data });
     }
-    const about = url.match(/^\/repos\/([^/]+\/[^/]+)$/)?.[1];
-    if (about) return repos[about] ? send(200, { private: !hidden.public, has_issues: true }) : send(404, { message: 'Not Found' });
+    const named = url.match(/^\/repos\/([^/]+\/[^/]+)$/)?.[1];
+    if (named && req.method === 'PATCH') { if (hidden.noAdmin) return send(403, { message: 'Resource not accessible by personal access token' }); about[named] = b.description; return send(200, b); }
+    if (named) return repos[named] ? send(200, { private: !hidden.public, has_issues: true }) : send(404, { message: 'Not Found' });
     const [, repo, what, number] = url.match(/^\/repos\/([^/]+\/[^/]+)\/(labels|issues)(?:\/(\d+))?$/) || [];
     if (!repos[repo]) return send(404, { message: 'Not Found' });
     if (what === 'labels') { const key = repo + b.name; if (labels[key]) return send(422, { message: 'Validation Failed' }); labels[key] = true; return send(201, {}); }
@@ -42,6 +43,6 @@ export function fakeGitHub(port = 0) {
     if (req.method === 'POST') { const made = issue(repos[repo].length + 1, b.title); made.body = b.body; made.labels = b.labels.map((name) => ({ name })); repos[repo].push(made); return send(201, made); }
     const found = repos[repo].find((i) => i.number === Number(number)); Object.assign(found, b, b.labels && { labels: b.labels.map((name) => ({ name })) }); send(200, found);
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, log, repos, hidden, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, log, repos, about, hidden, close: () => server.close() })));
 }
 if (process.argv[1] === import.meta.filename) console.log('Fake GitHub:', (await fakeGitHub(4790)).url);

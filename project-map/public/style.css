@@ -13,6 +13,8 @@ h1{font-size:26px}h2{font-size:28px;overflow-wrap:anywhere}
 h3{margin:0;display:flex;justify-content:space-between;font-size:17px;font-weight:600}
 h3 span+span{font-size:15px;font-weight:400}
 input:not([type=checkbox]),select{width:100%;min-width:0;height:44px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:#fff;font-weight:400}
+textarea{width:100%;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:#fff;font:inherit;font-weight:400;color:inherit;resize:vertical}
+.about{overflow-wrap:anywhere}
 input[type=checkbox]{flex:none;width:20px;height:20px;margin:0}
 fieldset{margin:0;padding:0;border:0}legend{padding:0;font-weight:500}
 .soft{color:var(--soft);font-weight:400}.small{font-size:14px}

@@ -22,12 +22,22 @@ You can edit these on GitHub, then press Refresh:
 
 - **Title:** the project's name. The repo's own name is separate.
 - **Labels:** `group: House` sets the group. `status: moving`, `status: waiting` or `status: resting` sets the status.
+- **`Description` line:** the description, when the map keeps it. Otherwise it's the repo's own description on GitHub.
 - **`Repo`, `Parts` and `Next step` lines:** the repo, what the project involves (main part first), and the chosen issue, such as `you/recipe-box#12`. Other text is left alone. `Repo: not attached yet` means the project has no repo so far.
 - **Closing the issue** takes the project off the map. Reopening it brings it back.
+
+## Map settings
+
+Settings are kept in an issue called "Map settings" in the same repo. `Descriptions: repo` saves descriptions to each GitHub repo, and is the default. `Descriptions: map` keeps them in the project issues instead. The app offers to switch when the token isn't allowed to change a repo's description.
 
 ## Parts
 
 A project's first part counts every issue without another part's label. The other parts count issues labelled `code`, `electronics` or `build`. Creating an issue adds the label for you.
+
+## Token permissions
+
+- **Issues, read and write:** needed for everything.
+- **Administration, read and write:** only needed to save descriptions to the repos, because they're a repo setting. It also allows changing other settings and deleting the repos the token covers.
 
 ## Tests
 

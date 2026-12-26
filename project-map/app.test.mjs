@@ -161,6 +161,53 @@ test('a project can be renamed without touching its repo', async () => {
   const p = (await api('GET', 'map')).projects.find((x) => x.id === id);
   assert.deepEqual([p.name, p.repo, cards().find((c) => c.number === id).title], ['Glass house', repo, 'Glass house']);
 });
+test('a description lives in the repo, or with the project until there is one', async () => {
+  gh.repos['you/plain'] = []; gh.repos['you/own'] = []; gh.about['you/own'] = 'Has its own';
+  const get = async (id) => (await api('GET', 'map')).projects.find((p) => p.id === id), card = (id) => cards().find((c) => c.number === id);
+  const make = async (fields) => (await api('POST', 'projects', { area: 'House', kinds: ['build'], ...fields })).project;
+
+  const a = await make({ name: 'A', description: ' Two\nlines ' });
+  assert.deepEqual([a.description, (await get(a.id)).description], ['Two lines', 'Two lines']);
+  assert.match(card(a.id).body, /^Repo: .*\nDescription: Two lines\nParts: /);
+  await api('POST', 'projects/repo', { id: a.id, repo: 'you/plain' });
+  assert.deepEqual([gh.about['you/plain'], (await get(a.id)).description], ['Two lines', 'Two lines']);
+  assert.doesNotMatch(card(a.id).body, /Description/);
+  assert.equal((await api('PATCH', 'projects', { id: a.id, description: '' })).fields.description, '');
+  assert.deepEqual([gh.about['you/plain'], (await get(a.id)).description], ['', '']);
+
+  const b = await make({ name: 'B', description: 'Mine' });
+  assert.equal((await api('POST', 'projects/repo', { id: b.id, repo: 'you/own' })).project.description, 'Has its own');
+  assert.equal(gh.about['you/own'], 'Has its own');
+
+  gh.hidden.noAdmin = true;
+  assert.match((await api('PATCH', 'projects', { id: a.id, description: 'x' })).error, /Administration/);
+  gh.repos['you/late'] = [];
+  const c = await make({ name: 'C', description: 'Kept' });
+  const late = await api('POST', 'projects/repo', { id: c.id, repo: 'you/late' });
+  assert.match(late.warning, /Administration/);
+  assert.deepEqual([late.project.repo, (await get(c.id)).description], ['you/late', 'Kept']);
+  gh.hidden.noAdmin = false;
+});
+test('descriptions can be kept in the map instead, from then on', async () => {
+  const map = async () => api('GET', 'map'), get = async (id) => (await map()).projects.find((p) => p.id === id);
+  gh.repos['you/mapped'] = []; gh.about['you/mapped'] = 'On the repo';
+  const { id } = (await api('POST', 'projects', { repo: 'you/mapped', area: 'House', kinds: ['build'] })).project;
+  gh.hidden.noAdmin = true;
+  const no = await api('PATCH', 'projects', { id, description: 'In the map' });
+  assert.deepEqual([no.status, no.code, (await map()).settings.descriptions], [403, 'descriptions-refused', 'repo']);
+  assert.equal((await api('PATCH', 'projects', { id, description: 'In the map', keepInMap: true })).status, 200);
+  await stop(); await start(); // the choice is remembered
+  assert.deepEqual([(await map()).settings.descriptions, (await get(id)).description, gh.about['you/mapped']], ['map', 'In the map', 'On the repo']);
+  await api('PATCH', 'projects', { id, description: '' });
+  assert.equal((await get(id)).description, ''); // cleared, so the repo's doesn't come back
+  gh.repos['you/mapped2'] = [];
+  assert.equal((await api('POST', 'projects', { repo: 'you/mapped2', area: 'House', kinds: ['build'], description: 'New' })).project.description, 'New');
+  assert.equal(cards().filter((c) => c.title === 'Map settings').length, 1);
+  gh.hidden.noAdmin = false;
+  await api('PATCH', 'settings', { descriptions: 'repo' });
+  await api('PATCH', 'projects', { id, description: 'Back on the repo' });
+  assert.deepEqual([gh.about['you/mapped'], (await get(id)).description], ['Back on the repo', 'Back on the repo']);
+});
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };
   assert.deepEqual(withIssue(live, { number: 1, title: 'a' }, 'code', true).parts[0], { kind: 'code', open: 0, closed: 1 });

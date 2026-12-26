@@ -4,10 +4,10 @@ const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics'
 const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
 const LISTED = 8;
 const $ = (id) => document.getElementById(id);
-const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, group: null, filter: 'all', adding: false, changing: false, renaming: null, busy: '', error: '', repos: null, attach: '', draft: '', draftKind: '', form: blank() };
+const state = { loaded: false, connected: null, problem: '', login: '', projects: [], at: null, sel: null, group: null, filter: 'all', adding: false, changing: false, edit: null, busy: '', error: '', instead: null, descriptions: 'repo', repos: null, attach: '', draft: '', draftKind: '', form: blank() };
 const changes = createChanges(() => soon());
 const view = { zoom: 1, dx: 0, dy: 0 };
-function blank() { return { repo: '', name: '', area: '', kinds: ['code'] }; }
+function blank() { return { repo: '', name: '', description: '', area: '', kinds: ['code'] }; }
 
 function h(tag, props, ...kids) {
   const el = document.createElement(tag);
@@ -29,19 +29,19 @@ async function api(method, path, data) {
     res = await fetch('/api/' + path, { method, headers: data && { 'Content-Type': 'application/json' }, body: data && JSON.stringify(data) });
   } catch { throw new Error("The app isn't running. Start it again, then refresh."); }
   const out = await res.json();
-  if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(out.error), { status: res.status, code: out.code });
   return out;
 }
 async function doing(what, fn) {
   if (state.busy) return;
-  state.busy = what; if (what !== 'refresh') state.error = ''; render();
+  state.busy = what; if (what !== 'refresh') state.error = '', state.instead = null; render();
   try { await changes.alone(fn); } catch (e) { state.error = e.message; }
   state.busy = ''; render();
 }
 const refresh = () => doing('refresh', async () => {
   try {
     const r = await api('GET', 'map');
-    state.error = '';
+    state.error = ''; state.instead = null; state.descriptions = r.settings?.descriptions || 'repo';
     Object.assign(state, { connected: r.connected, problem: r.problem || '', login: r.login, at: r.fetchedAt && new Date(r.fetchedAt) });
     changes.reset(r.projects || []);
   } catch (e) { if (e.status === 401) state.connected = false; throw e; } finally { state.loaded = true; }
@@ -52,10 +52,19 @@ const current = () => state.projects.find((p) => p.id === state.sel);
 const one = (id, fn) => (list) => list.map((p) => p.id === id ? fn(p) : p);
 function change(p, fields, what) {
   changes.run({
-    keys: [p.id], what, apply: one(p.id, (x) => ({ ...x, ...fields })),
+    keys: [p.id], what, fields, apply: one(p.id, (x) => ({ ...x, ...fields })),
     send: () => api('PATCH', 'projects', { id: p.id, ...fields }),
     settle: (list, r) => one(p.id, (x) => ({ ...x, ...r.fields }))(list),
   });
+}
+// When the token can't change repo descriptions, the map can keep them instead, from then on.
+const REFUSED = 'descriptions-refused', ASK = ' Keep descriptions in the map from now on instead?';
+function keepInMap() {
+  for (const f of changes.failures().filter((x) => x.code === REFUSED)) {
+    const { change: c } = f;
+    c.send = async () => { const r = await api('PATCH', 'projects', { id: c.keys[0], ...c.fields, keepInMap: true }); state.descriptions = 'map'; return r; };
+    changes.retry(f);
+  }
 }
 const count = (parts, kind, open, closed) => parts.map((x) => x.kind === kind ? { ...x, open: x.open + open, closed: x.closed + closed } : x);
 function tick(p, issue, done) {
@@ -197,7 +206,7 @@ function drawMap() {
     ...L.nodes.map(({ p, side, cy }) => h('button', {
       type: 'button', className: `node ${p.status}${shown(p) || p === sel ? '' : ' dim'}`, 'data-k': 'node ' + p.id, 'aria-pressed': String(p === sel),
       'aria-label': `${p.name}, ${p.repo ? overall(p) + ' percent, ' : ''}${summary(p)}`, style: { left: px(side > 0 ? 285 : -517), top: px(cy - 36) },
-      onclick: () => { Object.assign(state, { sel: p.id, group: null, adding: false, changing: false, renaming: null, attach: '', draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); if (!p.repo) loadRepos(); },
+      onclick: () => { Object.assign(state, { sel: p.id, group: null, adding: false, changing: false, edit: null, attach: '', draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 }); render(); if (!p.repo) loadRepos(); },
     }, h('span', { className: 'ring', style: { background: ring(p) } }, h('b', null, p.repo ? overall(p) : '–')),
       h('span', { className: 'words' }, h('b', null, p.name), h('span', { className: p.error || p.status === 'waiting' ? 'wait' : '' }, summary(p))), badge(changes.status(p.id)))),
     ...L.twigs.map((t) => h('div', { className: 'twig', style: { left: px(t.side > 0 ? 557 : -707), top: px(t.cy - 24) } },
@@ -218,11 +227,13 @@ function drawTop() {
       h('button', { type: 'button', 'data-k': 'change token', onclick: () => { Object.assign(state, { changing: true, group: null, adding: false }); render(); $('panel').querySelector('input').focus(); } }, 'Change token'),
       h('button', { type: 'button', 'data-k': 'add', className: 'add', onclick: startAdding }, 'Add project')),
   ] : []));
-  const message = (text, ...buttons) => h('div', null, h('span', null, text), h('div', { className: 'group' }, buttons));
+  const message = (text, ...buttons) => h('div', null, h('span', null, text), h('div', { className: 'group' }, buttons.filter(Boolean)));
+  const asks = (f) => f.code === REFUSED && state.descriptions !== 'map';
   const notices = [
-    ...(state.error ? [message(state.error, h('button', { type: 'button', onclick: () => { state.error = ''; render(); } }, 'Dismiss'))] : []),
-    ...changes.failures().map((f) => message(`Couldn't ${f.change.what}, so the change was undone. ${f.message}`,
-      h('button', { type: 'button', onclick: () => changes.retry(f) }, 'Try again'), h('button', { type: 'button', onclick: () => changes.dismiss(f) }, 'Dismiss'))),
+    ...(state.error ? [message(state.error + (state.instead ? ASK : ''), state.instead && h('button', { type: 'button', className: 'main', onclick: state.instead }, 'Keep in the map'), h('button', { type: 'button', onclick: () => { state.error = ''; state.instead = null; render(); } }, state.instead ? 'Not now' : 'Dismiss'))] : []),
+    ...changes.failures().map((f) => message(`Couldn't ${f.change.what}, so the change was undone. ${f.message}${asks(f) ? ASK : ''}`,
+      asks(f) && h('button', { type: 'button', className: 'main', onclick: keepInMap }, 'Keep in the map'),
+      h('button', { type: 'button', onclick: () => changes.retry(f) }, 'Try again'), h('button', { type: 'button', onclick: () => changes.dismiss(f) }, asks(f) ? 'Not now' : 'Dismiss'))),
   ];
   // Only touch it when it differs, so screen readers don't repeat it.
   if ($('notice').textContent !== notices.map((n) => n.textContent).join('') || !notices.length) $('notice').replaceChildren(...notices);
@@ -257,26 +268,36 @@ const repoField = (label, hint, input) => h('div', { className: 'part' },
   h('a', { className: 'small', href: 'https://github.com/new', target: '_blank', rel: 'noreferrer' }, 'Create a repo on GitHub'));
 function attachForm(p) {
   return h('form', { className: 'part', onsubmit: submit(() => doing('attach', async () => {
-    const { project } = await api('POST', 'projects/repo', { id: p.id, repo: state.attach });
-    changes.replace(project); state.attach = '';
+    const { project, warning, code } = await api('POST', 'projects/repo', { id: p.id, repo: state.attach });
+    changes.replace(project); state.attach = ''; state.error = warning || '';
+    if (code === REFUSED) state.instead = () => doing('settings', async () => { await api('PATCH', 'settings', { descriptions: 'map' }); state.descriptions = 'map'; });
   })) },
     repoField('Attach a GitHub repo', 'Then you can add issues and see progress.', h('input', { required: true, placeholder: 'owner/name', list: 'repos', autocomplete: 'off', value: state.attach, 'data-k': 'attach', oninput: (e) => { state.attach = e.target.value; } })),
     h('div', { className: 'group' }, h('button', { className: 'main', disabled: !!state.busy }, state.busy === 'attach' ? 'Attaching…' : 'Attach repo')));
+}
+function addProject(f, extra) {
+  return doing('add', async () => {
+    let project;
+    try { ({ project } = await api('POST', 'projects', { ...f, ...extra })); } catch (e) {
+      if (e.code === REFUSED) state.instead = () => addProject(f, { keepInMap: true });
+      throw e;
+    }
+    if (extra?.keepInMap) state.descriptions = 'map';
+    changes.add(project);
+    Object.assign(state, { sel: project.id, adding: false, filter: 'all', form: blank(), draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 });
+    if (!project.repo) loadRepos();
+  });
 }
 function addForm() {
   const f = state.form, areas = [...new Set(state.projects.map((p) => p.area))];
   const text = (key, props) => h('input', { value: f[key], 'data-k': 'form ' + key, oninput: (e) => { f[key] = e.target.value; }, ...props });
   const main = Object.keys(KIND).find((k) => f.kinds.includes(k));
   const name = text('name', { placeholder: f.repo.trim() ? 'Same as the repo' : '', required: !f.repo.trim(), maxLength: 80 });
-  return h('form', { className: 'stack', onsubmit: submit(() => doing('add', async () => {
-    const { project } = await api('POST', 'projects', f);
-    changes.add(project);
-    Object.assign(state, { sel: project.id, adding: false, filter: 'all', form: blank(), draft: '', draftKind: '' }); Object.assign(view, { dx: 0, dy: 0 });
-    if (!project.repo) loadRepos();
-  })) },
+  return h('form', { className: 'stack', onsubmit: submit(() => addProject(f)) },
     h('h2', null, 'Add project'),
     repoField('GitHub repo', 'Optional. You can attach one later.', text('repo', { placeholder: 'owner/name', list: 'repos', autocomplete: 'off', oninput: (e) => { f.repo = e.target.value; name.required = !f.repo.trim(); name.placeholder = f.repo.trim() ? 'Same as the repo' : ''; } })),
     h('label', { className: 'field' }, 'Name', name),
+    descriptionField(state.descriptions === 'map' ? "Kept in the map. Leave it empty to show the repo's own." : "If you choose a repo, this becomes its description on GitHub. Leave it empty to keep the repo's own.", f.description, (e) => { f.description = e.target.value; }),
     h('label', { className: 'field' }, 'Group on the map', text('area', { required: true, placeholder: 'Such as House or Workshop', list: 'areas', autocomplete: 'off', maxLength: 40 })),
     h('datalist', { id: 'areas' }, areas.map((a) => h('option', { value: a }))),
     h('fieldset', null, h('legend', null, 'What does it involve?'), Object.entries(KIND).map(([id, [label, color]]) => h('label', { className: 'check' },
@@ -299,17 +320,23 @@ function groupForm(name) {
       onblur: (e) => { if (!drawing) moveProject(p, e.target.value); }, onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); } }))),
     h('datalist', { id: 'groups' }, [...new Set(state.projects.map((p) => p.area))].map((a) => h('option', { value: a }))));
 }
+const describeHint = (repo, isPrivate) => state.descriptions === 'map' ? 'Kept in the map, not on the repo.' : repo ? `Saved as the repo's description on GitHub.${isPrivate === false ? ' This repo is public, so anyone can read it.' : ''}` : 'Moves to the repo when you attach one.';
+const descriptionField = (hint, value, oninput) => h('label', { className: 'field' }, 'Description', h('span', { className: 'soft small' }, 'Optional. ' + hint),
+  h('textarea', { rows: 3, maxLength: 350, value, 'data-k': 'description', oninput }));
 function projectName(p) {
-  if (state.renaming !== p.id) return h('div', { className: 'title' }, h('h2', null, p.name),
-    h('button', { type: 'button', 'data-k': 'rename', 'aria-label': `Rename ${p.name}`, onclick: () => { state.renaming = p.id; render(); $('panel').querySelector('input').select(); } }, 'Rename'));
-  let input;
-  const close = () => { state.renaming = null; render(); $('panel').querySelector('[data-k=rename]')?.focus(); };
-  return h('form', { className: 'part', onsubmit: submit(() => {
-    const name = input.value.trim();
+  const edit = state.edit?.id === p.id ? state.edit : null;
+  if (!edit) return h('div', { className: 'title' }, h('h2', null, p.name),
+    h('button', { type: 'button', 'data-k': 'edit', 'aria-label': `Edit ${p.name}`, onclick: () => { state.edit = { id: p.id, name: p.name, description: p.description }; render(); $('panel').querySelector('input').select(); } }, 'Edit'));
+  const close = () => { state.edit = null; render(); $('panel').querySelector('[data-k=edit]')?.focus(); };
+  return h('form', { className: 'stack', onkeydown: (e) => { if (e.key === 'Escape') close(); }, onsubmit: submit(() => {
+    // Two separate changes, so one can fail without undoing the other.
+    const name = edit.name.trim(), description = edit.description.replace(/\s+/g, ' ').trim();
     if (name && name !== p.name) change(p, { name }, `rename ${p.name} to ${name}`);
+    if (description !== p.description) change(p, { description }, `save the description of ${name || p.name}`);
     close();
   }) },
-    h('label', { className: 'field' }, 'Project name', input = h('input', { required: true, maxLength: 80, value: p.name, autocomplete: 'off', 'data-k': 'project name', onkeydown: (e) => { if (e.key === 'Escape') close(); } })),
+    h('label', { className: 'field' }, 'Project name', h('input', { required: true, maxLength: 80, value: edit.name, autocomplete: 'off', 'data-k': 'project name', oninput: (e) => { edit.name = e.target.value; } })),
+    descriptionField(describeHint(p.repo, p.isPrivate), edit.description, (e) => { edit.description = e.target.value; }),
     h('div', { className: 'group' }, h('button', { className: 'main' }, 'Save'), h('button', { type: 'button', onclick: close }, 'Cancel')));
 }
 function details(p) {
@@ -320,6 +347,7 @@ function details(p) {
     h('span', null, h('label', { htmlFor: 'i' + i.number }, i.title), ' ', i.unsaved ? h('span', { className: 'soft' }, 'Saving…') : h('a', { href: i.url, target: '_blank', rel: 'noreferrer' }, '#' + i.number)));
   return h('div', { className: 'stack' },
     h('div', null, projectName(p), p.url ? h('a', { href: p.url, target: '_blank', rel: 'noreferrer' }, p.repo) : p.repo || 'No repo yet', h('div', { className: 'soft' }, ago(p.touched), ' ', badge(changes.status(p.id)))),
+    p.description && state.edit?.id !== p.id && h('div', { className: 'about' }, p.description),
     p.error && h('div', { className: 'words' }, h('span', { className: 'wait', style: { display: 'block' } }, p.error)),
     h('div', { className: 'group', role: 'group', 'aria-label': 'Status' }, Object.entries(STATUS).map(([id, label]) => h('button', { type: 'button', 'data-k': 'status ' + id, 'aria-pressed': String(p.status === id), onclick: () => { if (p.status !== id) change(p, { status: id }, `set ${p.name} to ${label}`); } }, label))),
     n && !n.unsaved && h('label', { className: 'field' }, p.status === 'waiting' ? 'Waiting for' : 'Next step',
@@ -368,7 +396,7 @@ addEventListener('beforeunload', (e) => { if (changes.pending()) e.preventDefaul
 function render() {
   state.projects = changes.projects();
   if (!current()) state.sel = state.projects[0]?.id ?? null;
-  const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' || key === 'group name' || key === 'project name' || key?.startsWith('move ') ? was.value : null;
+  const was = document.activeElement, key = was?.dataset?.k, range = was?.type === 'text' || was?.type === 'textarea' ? [was.selectionStart, was.selectionEnd] : null, typed = key === 'token' || key === 'group name' || key?.startsWith('move ') ? was.value : null;
   drawing = true;
   try { drawTop(); drawMap(); drawPanel(); } finally { drawing = false; }
   const el = key && [...document.querySelectorAll('[data-k]')].find((x) => x.dataset.k === key);
