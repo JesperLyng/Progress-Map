@@ -2,6 +2,7 @@
 // me: { token, login, home }, where home is that repo.
 //   settings: { snap? }   groups: [{ name, position? }]
 //   projects: [{ id, name, description?, group, position?, status, repo, parts, nextIssue }]
+//   An idea is in the same list, as { id, name, description?, group, position?, idea: true }.
 // A group's position is counted from the middle of the map, a project's from the middle of its group.
 // Anything else in the file is left alone.
 import { call, GitHubError, KINDS } from './github.mjs';
@@ -31,7 +32,7 @@ const isPosition = (v) => Array.isArray(v) && v.length === 2 && v.every(Number.i
 function toProject(p) {
   const kinds = [...new Set(Array.isArray(p.parts) ? p.parts : [])].filter((k) => Object.hasOwn(KINDS, k));
   return {
-    id: p.id, repo: typeof p.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(p.repo) ? p.repo : null, note: typeof p.description === 'string' ? p.description : null,
+    id: p.id, idea: p.idea === true, repo: p.idea !== true && typeof p.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(p.repo) ? p.repo : null, note: typeof p.description === 'string' ? p.description : null,
     name: String(p.name || 'No name'), area: groupOf(p), kinds: kinds.length ? kinds : ['code'],
     status: STATUSES.includes(p.status) ? p.status : 'moving', next: Number.isInteger(p.nextIssue) ? p.nextIssue : null,
   };
@@ -40,6 +41,7 @@ const groupOf = (p) => typeof p.group === 'string' && p.group.trim() || DEFAULT_
 const FIELDS = { name: 'name', area: 'group', status: 'status', repo: 'repo', kinds: 'parts', next: 'nextIssue' };
 function put(p, fields) {
   for (const [from, to] of Object.entries(FIELDS)) if (fields[from] !== undefined) p[to] = fields[from];
+  if (fields.idea) p.idea = true; else if (fields.idea === false) delete p.idea;
   if (fields.note === null) delete p.description; else if (fields.note !== undefined) p.description = fields.note;
   return p;
 }
@@ -126,6 +128,7 @@ const checkRepo = (others, repo) => { if (repo && others.some((p) => p.repo && s
 // "house" joins an existing "House" instead of making a second group.
 const groupName = (others, name) => others.map(groupOf).find((g) => same(g, name)) || name;
 function describeChange(name, f) {
+  if (f.idea === false) return `Turn the idea ${name} into a project`;
   if (f.repo) return `Attach ${f.repo} to ${name}`;
   if (f.name !== undefined) return `Rename ${name} to ${f.name}`;
   if (f.area !== undefined) return `Move ${name} to the group ${f.area}`;
@@ -139,7 +142,7 @@ export const addProject = (me, project) => edit(me, (data) => {
   checkRepo(data.projects, project.repo);
   const p = put({ id: Math.max(0, ...data.projects.map((x) => x.id)) + 1 }, { ...project, area: groupName(data.projects, project.area) });
   data.projects.push(p);
-  return [`Add ${project.name}`, toProject(p)];
+  return [`Add ${project.idea ? 'the idea ' : ''}${project.name}`, toProject(p)];
 });
 // at: where the project sits in its new group, if it was placed by hand. Otherwise it gives up its place.
 export const changeProject = (me, id, fields, at, pins) => edit(me, (data) => {
@@ -151,9 +154,9 @@ export const changeProject = (me, id, fields, at, pins) => edit(me, (data) => {
   return [describeChange(before, change), toProject(p)];
 });
 export const removeProject = (me, id) => edit(me, (data) => {
-  const p = pick(data, id);
+  const p = pick(data, id), { name, idea, repo } = toProject(p);
   data.projects.splice(data.projects.indexOf(p), 1);
-  return [`Remove ${toProject(p).name}`];
+  return [idea ? `Delete the idea ${name}` : repo ? `Remove ${name}` : `Delete the project ${name}`];
 });
 export const renameGroup = (me, from, to) => edit(me, (data) => {
   const inside = data.projects.filter((p) => groupOf(p) === from), others = data.projects.filter((p) => groupOf(p) !== from);

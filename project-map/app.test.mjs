@@ -181,6 +181,29 @@ test('snapping to the grid is on until it is turned off', async () => {
   for (const on of [false, true]) { assert.equal((await api('PATCH', 'settings', { snap: on })).status, 200); assert.equal(await snap(), on); }
   for (const bad of [{}, { snap: 'no' }, { snap: null }]) assert.equal((await api('PATCH', 'settings', bad)).status, 400, JSON.stringify(bad));
 });
+test('an idea is kept in the map, and becomes a project in the same place', async () => {
+  const find = async (id) => (await api('GET', 'map')).projects.find((p) => p.id === id), says = () => gh.log.at(-1)[2].message;
+  assert.equal((await api('POST', 'projects', { idea: true, name: ' ' })).status, 400);
+  const { project } = await api('POST', 'projects', { idea: true, name: 'Talking lamp', description: 'It could\nwhisper', repo: 'you/garden-shed' }), { id } = project;
+  assert.deepEqual([project.idea, project.repo, project.area, says()], [true, null, 'Ideas', 'Add the idea Talking lamp']);
+  assert.deepEqual(entry(id), { id, name: 'Talking lamp', group: 'Ideas', idea: true, description: 'It could\nwhisper' });
+  for (const bad of [{ status: 'waiting' }, { kinds: ['build'] }, { idea: false }, { idea: false, kinds: [] }]) assert.equal((await api('PATCH', 'projects', { id, ...bad })).status, 400, JSON.stringify(bad));
+  assert.equal((await api('POST', 'projects/repo', { id, repo: 'you/garden-shed' })).status, 400);
+  assert.equal((await api('POST', 'issues', { id, title: 'x', kind: 'code' })).status, 400);
+  await api('PATCH', 'projects', { id, name: 'Whispering lamp', area: 'House' });
+  await api('PATCH', 'positions', { project: id, at: [40, 80], pins: { groups: {}, projects: {} } });
+  const { fields } = await api('PATCH', 'projects', { id, idea: false, kinds: ['electronics', 'build'] });
+  assert.deepEqual([fields.idea, fields.kinds, says()], [false, ['electronics', 'build'], 'Turn the idea Whispering lamp into a project']);
+  assert.deepEqual(entry(id), { id, name: 'Whispering lamp', group: 'House', description: 'It could\nwhisper', position: [40, 80], status: 'moving', repo: null, parts: ['electronics', 'build'] });
+  assert.deepEqual((({ idea, description }) => [idea, description])(await find(id)), [false, 'It could\nwhisper']);
+  assert.equal((await api('POST', 'projects/repo', { id, repo: 'you/other-notes' })).status, 200);
+  await api('DELETE', 'projects', { id }); assert.equal(says(), 'Remove Whispering lamp');
+  for (const [fields, message] of [[{ idea: true }, 'Delete the idea Gone'], [{ area: 'House', kinds: ['build'] }, 'Delete the project Gone']]) {
+    await api('DELETE', 'projects', { id: (await api('POST', 'projects', { name: 'Gone', ...fields })).project.id });
+    assert.equal(says(), message);
+  }
+  await api('DELETE', 'positions', {});
+});
 test('other websites cannot use it', async () => {
   const before = gh.log.length, body = { id: await idOf(repo), title: 'x', kind: 'code' };
   assert.equal((await api('POST', 'issues', body, { 'Content-Type': 'application/json', Origin: 'https://evil.example' })).status, 403);
@@ -230,9 +253,9 @@ test('descriptions are saved in the map and never on GitHub', async () => {
   const shown = async (id) => (await api('GET', 'map')).projects.find((p) => p.id === id).description;
   const make = async (fields) => (await api('POST', 'projects', { area: 'House', kinds: ['build'], ...fields })).project;
 
-  const a = await make({ name: 'A', description: ' Two\nlines ' });
-  assert.deepEqual([a.description, await shown(a.id), entry(a.id).description], ['Two lines', 'Two lines', 'Two lines']);
-  assert.equal((await api('POST', 'projects/repo', { id: a.id, repo: 'you/other' })).project.description, 'Two lines'); // stays when a repo is attached
+  const a = await make({ name: 'A', description: ' Two\r\nlines\u0007 ' });
+  assert.deepEqual([a.description, await shown(a.id), entry(a.id).description], ['Two\nlines', 'Two\nlines', 'Two\nlines']);
+  assert.equal((await api('POST', 'projects/repo', { id: a.id, repo: 'you/other' })).project.description, 'Two\nlines'); // stays when a repo is attached
 
   const b = await make({ repo: 'you/own' });
   assert.deepEqual([b.description, 'description' in entry(b.id)], ['Has its own', false]); // the repo's own shows until one is written

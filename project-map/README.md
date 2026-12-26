@@ -32,6 +32,14 @@ The Settings button is where you turn snapping off, let the app place everything
 
 If there is no `map.json`, the map starts empty, and adding a project creates the file.
 
+## Deleting
+
+Select a project or idea and press Delete, or use the button under Edit. Ideas and projects without a repo are deleted. A project with a repo is only removed from the map; the repo and its issues stay on GitHub. Either way, the history of `map.json` still has it.
+
+## Ideas
+
+An idea is a title and a note, without issues or progress. Add one with Add, then Idea. Without a group it goes in one called Ideas. When it gets serious, use Turn into project: it keeps its note, group and place, and you can attach a repo. In `map.json` it's an entry in `projects` with `idea: true`.
+
 ## Parts
 
 A project's first part counts every issue without another part's label. The other parts count issues labelled `code`, `electronics` or `build`. Creating an issue adds the label for you.

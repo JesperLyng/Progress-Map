@@ -14,7 +14,7 @@ const need = (ok, message) => { if (!ok) throw new GitHubError(message, 400); };
 const text = (v, max) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const groupText = (v) => text(typeof v === 'string' ? v.replace(/[,\s]+/g, ' ') : v, 40);
 const isRepo = (v) => /^[\w.-]+\/[\w.-]+$/.test(v);
-const describe = (v) => text(typeof v === 'string' ? v.replace(/[\s\p{Cc}]+/gu, ' ') : v, 350); // GitHub's limits: one line, 350 characters
+const describe = (v) => text(typeof v === 'string' ? v.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\n\t]/gu, '') : v, 2000);
 function repoText(v) {
   const repo = text(v, 200).replace(/^https:\/\/github\.com\//i, '').replace(/(\.git)?\/?$/, '');
   need(!repo || isRepo(repo), 'Enter the repo as owner/name.');
@@ -76,6 +76,12 @@ const routes = {
     return { repos: (await listRepos(me)).filter((r) => r.issues && !used.includes(r.name.toLowerCase())).map((r) => r.name) };
   },
   'POST /api/projects': async (b, me) => {
+    if (b.idea === true) {
+      const name = text(b.name, 80), note = describe(b.description) || null;
+      need(name, 'Give the idea a title.');
+      const project = await addProject(me, { idea: true, name, note, area: groupText(b.area) || 'Ideas' });
+      return { project: await live(me, project) };
+    }
     const repo = repoText(b.repo) || null, name = text(b.name, 80) || repo?.split('/')[1];
     need(name, 'Give the project a name.');
     const kinds = Object.keys(KINDS).filter((k) => b.kinds?.includes(k));
@@ -89,6 +95,7 @@ const routes = {
   'POST /api/projects/repo': async (b, me) => {
     const project = await find(me, b.id), repo = repoText(b.repo);
     need(repo, 'Enter the repo as owner/name.');
+    need(!project.idea, 'Turn the idea into a project first.');
     need(!project.repo, 'This project already has a repo.');
     const read = await live(me, { ...project, repo });
     need(read.url, read.error);
@@ -105,6 +112,7 @@ const routes = {
       need(wanted.length, 'A project needs at least one category.');
       fields.kinds = [...project.kinds.filter((k) => wanted.includes(k)), ...wanted.filter((k) => !project.kinds.includes(k))]; // the first one stays first
     }
+    if (b.idea === false && project.idea) { need(fields.kinds, 'Choose at least one category.'); Object.assign(fields, { idea: false, status: 'moving', repo: null }); }
     if (b.description !== undefined) {
       const description = describe(b.description);
       fields.note = description || !project.repo ? description || null : ''; // cleared on purpose, so the repo's own doesn't show
@@ -112,6 +120,7 @@ const routes = {
     if (b.at) need(isPlace(b.at), 'Those positions are not valid.');
     const pins = b.at && pinsFrom(b.pins);
     need(Object.keys(fields).length, 'There is nothing to change.');
+    need(!project.idea || fields.idea === false || !['status', 'next', 'kinds'].some((k) => k in fields), 'Turn the idea into a project first.');
     const saved = await changeProject(me, project.id, fields, b.at, pins);
     // Other categories mean another count of the same issues, so read them again.
     const read = fields.kinds && saved.repo ? await live(me, saved).catch(() => null) : null;
