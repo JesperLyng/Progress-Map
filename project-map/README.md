@@ -12,7 +12,7 @@ Connect by signing in with GitHub, once that's set up (see below), or with a tok
 
 ## What goes where
 
-- **On GitHub:** issues. Creating one here creates it there, ticking closes it, unticking reopens it. A project's issues are in its own repo, or otherwise in the private repo below.
+- **On GitHub:** issues. Creating one here creates it there, ticking closes it, unticking reopens it, and you can rename it. A project's issues are in its own repo, or otherwise in the private repo below.
 - **In a private repo you choose:** the map itself, in one file called `map.json`. You can choose another repo in Settings, and copy the map there. Issues aren't copied.
 - **In `data/`:** your token, sign-ins, and which repo the map is in. On Windows the token is encrypted for your user account; on other systems only the file's permissions protect it. Sign-ins are always encrypted. Don't share this folder.
 
@@ -25,7 +25,7 @@ Every save is a commit, so the history of `map.json` shows what changed, and you
 - **`settings.snap`:** `false` turns off snapping to the grid.
 - **`groups`:** `position` says how far right of and below the middle of the map a group is. The middle is only a point to measure from and isn't shown. Until you first drag something there are none, and the app places the groups itself. `superGroup` is the name of the super group it's in, if any.
 - **`superGroups`:** the colors you've chosen, such as `"#8fd3ff"`. The others get one from the app.
-- **`projects`:** `position` says how far right of and below the middle of its group a project is. It's only there in groups you've arranged, by dragging the group or one of its projects; otherwise the projects are stacked beside the group. `parts` lists what the project involves, main part first. `repo` is `null` until you attach one. `nextIssue` is the number of the chosen issue. `description` is what you wrote in the app. Without it, the app shows the repo's own description, which it never changes.
+- **`projects`:** `position` says how far right of and below the middle of its group a project is. It's only there in groups you've arranged, by dragging the group or one of its projects; otherwise the projects are stacked beside the group. `parts` lists what the project involves, main part first. `repo` is `null` until you attach one. `nextIssue` is the number of the chosen issue. `issueOrder` is there once you've changed the order of the issues; open issues that aren't in it come last. `description` is what you wrote in the app. Without it, the app shows the repo's own description, which it never changes.
 
 Drag a group on the map to move it with its projects, or drag a single project. They snap to the grid, unless you hold Shift.
 
@@ -54,6 +54,10 @@ An idea is a title and a note, without issues or progress. Double-click an empty
 Their issues are in the repo where the map is, with a label such as `project-12: Tree house`. The app only looks at the number, which is the project's `id` in `map.json`. An issue you create on GitHub with that label shows up on the map too. Numbers of removed projects aren't used again; `lastId` remembers the highest one.
 
 When you attach a repo, new issues go there. The old ones stay where they are and no longer show on the map.
+
+## Issues
+
+The pencil renames an issue, here and on GitHub: Enter or clicking away saves it, Esc cancels. Drag the dots to change the order of the open issues in a part, or use the arrow keys on them. The order is saved in the map, because GitHub has none for issues. Unless you've chosen a next step yourself, it's the first open issue.
 
 ## Parts
 

@@ -4,7 +4,7 @@ const KIND = { code: ['Code', '#2447b5', '#cdd6f0'], electronics: ['Electronics'
 const STATUS = { moving: 'Moving', waiting: 'Waiting', resting: 'Resting' };
 const LISTED = 8;
 const $ = (id) => document.getElementById(id);
-const state = { loaded: false, connected: null, problem: '', login: '', kind: '', session: false, savedToken: false, signIn: false, hosted: false, home: null, access: null, homes: null, useToken: false, projects: [], at: null, sel: null, last: null, none: false, part: null, group: null, superGroup: null, positions: {}, offsets: {}, supers: {}, colors: {}, trying: null, over: null, moving: null, filter: 'all', adding: false, changing: false, choosing: false, settings: false, edit: null, serious: null, busy: '', error: '', snap: true, repos: null, attach: '', draft: '', draftKind: '', form: blank() };
+const state = { loaded: false, connected: null, problem: '', login: '', kind: '', session: false, savedToken: false, signIn: false, hosted: false, home: null, access: null, homes: null, useToken: false, projects: [], at: null, sel: null, last: null, none: false, part: null, group: null, superGroup: null, positions: {}, offsets: {}, supers: {}, colors: {}, trying: null, over: null, renaming: null, expanded: {}, moving: null, filter: 'all', adding: false, changing: false, choosing: false, settings: false, edit: null, serious: null, busy: '', error: '', snap: true, repos: null, attach: '', draft: '', draftKind: '', form: blank() };
 const CLOSED = { group: null, superGroup: null, adding: false, changing: false, choosing: false, settings: false }; // what the panel can show instead of the selected project
 const changes = createChanges(() => soon());
 const view = { k: 1, x: 0, y: 0, W: 0, H: 0, auto: true, ready: false };
@@ -22,6 +22,8 @@ function h(tag, props, ...kids) {
   el.append(...kids.flat().filter((x) => x !== null && x !== undefined && x !== false));
   return el;
 }
+// The same for SVG shapes.
+const make = (tag, attrs, ...kids) => { const el = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); el.append(...kids); return el; };
 
 // Asks before something is removed or lost. Resolves to true only for the button that names the action;
 // Cancel, Esc and clicking outside all mean no.
@@ -132,6 +134,21 @@ function tick(p, issue, done) {
     send: () => api('PATCH', 'issues', { id: p.id, number: issue.number, done }),
     settle: (list, r) => r.project ? one(p.id, () => r.project)(list) : apply(list),
   });
+}
+function renameIssue(p, issue, title) {
+  const apply = one(p.id, (x) => ({ ...x, issues: x.issues.map((i) => i.number === issue.number ? { ...i, title } : i) }));
+  changes.run({
+    keys: [p.id], what: `rename “${issue.title}” to “${title}”`, apply,
+    send: () => api('PATCH', 'issues', { id: p.id, number: issue.number, title }),
+    settle: (list, r) => r.project ? one(p.id, () => r.project)(list) : apply(list),
+  });
+}
+// Puts an issue where another one is now. The order is kept in the map, because GitHub has none for issues.
+function moveIssue(p, number, target) {
+  const order = open(p).filter((i) => !i.unsaved).map((i) => i.number), to = order.indexOf(target), from = order.indexOf(number);
+  if (from < 0 || to < 0 || from === to) return;
+  order.splice(from, 1); order.splice(to, 0, number);
+  change(p, { order }, `change the order of the issues in ${p.name}`);
 }
 let made = 0;
 function create(p, title, kind) {
@@ -249,7 +266,11 @@ const badge = (status) => status && h('span', { className: 'badge ' + status }, 
 const total = (part) => part.open + part.closed;
 const share = (part) => total(part) ? part.closed / total(part) : 0;
 const overall = (p) => Math.round(100 * p.parts.reduce((n, x) => n + share(x), 0) / p.parts.length);
-const open = (p) => p.issues.filter((i) => !i.done);
+// Open issues in the order they were put in. New ones come last.
+const open = (p) => {
+  const at = new Map((p.order || []).map((n, i) => [n, i])), place = (i) => at.get(i.number) ?? Infinity;
+  return p.issues.filter((i) => !i.done).sort((a, b) => place(a) === place(b) ? 0 : place(a) - place(b));
+};
 const next = (p) => open(p).find((i) => i.number === p.next) || open(p)[0];
 // Under the project's name: its status if it isn't moving, then its description.
 function about(p) {
@@ -457,7 +478,7 @@ function drawMap() {
     path.setAttribute('d', d); path.setAttribute('stroke', color); path.setAttribute('stroke-width', w); svg.append(path);
   }
   // Behind everything: a soft oval around each super group, the largest at the back.
-  const back = svg.cloneNode(), make = (tag, attrs, ...kids) => { const el = document.createElementNS(svg.namespaceURI, tag); for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v); el.append(...kids); return el; };
+  const back = svg.cloneNode();
   [...L.supers].sort((a, b) => b.rx * b.ry - a.rx * a.ry).forEach((o, i) => back.append(
     make('radialGradient', { id: 'oval' + i }, ...[[0, 0.07], [0.7, 0.17], [0.93, 0.34], [1, 0]].map(([offset, opacity]) => make('stop', { offset, 'stop-color': o.color, 'stop-opacity': o.name === state.over ? Math.min(1, opacity * 2.2) : opacity }))),
     make('ellipse', { cx: o.x, cy: o.y, rx: o.rx, ry: o.ry, fill: `url(#oval${i})` })));
@@ -750,13 +771,68 @@ function ideaPanel(p) {
       kindChoice(f, f.kinds.length ? 'It keeps its note and its place. You can attach a repo afterwards.' : 'Choose at least one.'),
       h('div', { className: 'group' }, h('button', { className: 'main', disabled: !f.kinds.length }, 'Turn into project'))));
 }
+// Renaming an issue in its row: Enter or clicking away saves it, Esc cancels.
+function issueTitle(p, i) {
+  const now = state.renaming, key = 'rename ' + i.number;
+  const done = (save, back) => {
+    if (state.renaming !== now) return;
+    const title = now.title.trim();
+    state.renaming = null;
+    if (save && title && title !== i.title) renameIssue(p, i, title);
+    soon();
+    if (back) [...$('panel').querySelectorAll('[data-k]')].find((x) => x.dataset.k === key)?.focus();
+  };
+  return h('input', { type: 'text', maxLength: 256, value: now.title, autocomplete: 'off', 'aria-label': `New title for “${i.title}”`, 'data-k': 'issue title ' + i.number,
+    oninput: (e) => { now.title = e.target.value; }, onblur: () => { if (!drawing && document.hasFocus()) done(true); },
+    onkeydown: (e) => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); done(true, true); } else if (e.key === 'Escape') done(false, true); } });
+}
+function startRenaming(p, i) {
+  state.renaming = { id: p.id, number: i.number, title: i.title }; render();
+  const input = [...$('panel').querySelectorAll('input')].find((x) => x.dataset.k === 'issue title ' + i.number);
+  input?.focus(); input?.select();
+}
+// Dragging an issue by its handle. The other rows make room, and nothing is saved until it's dropped.
+// Redraws wait while the pointer is down (see soon), so the rows stay the same ones.
+function dragIssue(e, p) {
+  if (e.button !== 0) return;
+  const handle = e.currentTarget, row = handle.closest('.issue'), rows = [...row.parentElement.querySelectorAll('.issue:has(.handle)')], panel = $('panel');
+  const boxes = rows.map((r) => r.getBoundingClientRect()), from = rows.indexOf(row), start = e.clientY, scrolled = panel.scrollTop, size = boxes[from].height;
+  let to = from;
+  handle.setPointerCapture(e.pointerId);
+  const move = (m) => {
+    if (m.pointerId !== e.pointerId) return;
+    const edge = panel.getBoundingClientRect();
+    if (m.clientY < edge.top + 40) panel.scrollTop -= 12; else if (m.clientY > edge.bottom - 40) panel.scrollTop += 12;
+    const by = Math.max(boxes[0].top - boxes[from].top, Math.min(boxes.at(-1).bottom - boxes[from].bottom, m.clientY - start + panel.scrollTop - scrolled));
+    // It takes the place of a row once it covers half of it.
+    to = from;
+    boxes.forEach((b, i) => { const middle = b.top + b.height / 2; if (i < from && boxes[from].top + by < middle) to = Math.min(to, i); if (i > from && boxes[from].bottom + by > middle) to = i; });
+    row.classList.add('lifted'); row.style.transform = `translateY(${by}px)`;
+    rows.forEach((r, i) => { if (r !== row) r.style.transform = i > from && i <= to ? `translateY(${-size}px)` : i < from && i >= to ? `translateY(${size}px)` : ''; });
+  };
+  const end = (m) => {
+    if (m.type === 'keydown' ? m.key !== 'Escape' : m.pointerId !== e.pointerId) return;
+    handle.removeEventListener('pointermove', move); removeEventListener('keydown', end, true);
+    for (const type of ['pointerup', 'pointercancel']) handle.removeEventListener(type, end);
+    if (m.type === 'pointerup' && to !== from) return moveIssue(p, Number(row.dataset.number), Number(rows[to].dataset.number));
+    row.classList.remove('lifted'); for (const r of rows) r.style.transform = '';
+  };
+  handle.addEventListener('pointermove', move); addEventListener('keydown', end, true);
+  for (const type of ['pointerup', 'pointercancel']) handle.addEventListener(type, end);
+}
 const shared = (p) => p.url || `https://github.com/${state.home}/issues`; // for a project without its own repo
 function details(p) {
   const n = next(p), kind = state.part || state.draftKind || p.parts[0].kind;
-  const row = (i) => h('div', { className: 'check' },
+  // near: the issues it can be moved between, if any.
+  const row = (i, near) => state.renaming?.id === p.id && state.renaming.number === i.number ? h('div', { className: 'check issue' }, issueTitle(p, i)) : h('div', { className: 'check issue', 'data-number': i.number },
     h('input', { type: 'checkbox', id: 'i' + i.number, 'data-k': 'issue ' + i.number, checked: i.done, disabled: !!i.unsaved, style: { accentColor: KIND[i.kind][1] },
       onchange: (e) => tick(p, i, e.target.checked) }),
-    h('span', null, h('label', { htmlFor: 'i' + i.number }, i.title), ' ', i.unsaved ? h('span', { className: 'soft' }, 'Saving…') : h('a', { href: i.url, target: '_blank', rel: 'noreferrer' }, '#' + i.number)));
+    h('span', null, h('label', { htmlFor: 'i' + i.number }, i.title), ' ', i.unsaved ? h('span', { className: 'soft' }, 'Saving…') : h('a', { href: i.url, target: '_blank', rel: 'noreferrer' }, '#' + i.number)),
+    !i.unsaved && h('button', { type: 'button', className: 'tool', 'data-k': 'rename ' + i.number, title: 'Rename', 'aria-label': `Rename “${i.title}”`, onclick: () => startRenaming(p, i) },
+      make('svg', { viewBox: '0 0 20 20', width: 18, height: 18, 'aria-hidden': 'true' }, make('path', { d: 'M3 17l1-4L13.5 3.5l3 3L7 16z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linejoin': 'round' }))),
+    !i.unsaved && near?.length > 1 ? h('button', { type: 'button', className: 'tool handle', 'data-k': 'order ' + i.number, title: 'Drag to change the order', 'aria-label': `Move “${i.title}”. Use the up and down arrow keys.`,
+      onpointerdown: (e) => dragIssue(e, p),
+      onkeydown: (e) => { const by = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!by) return; e.preventDefault(); const other = near[near.indexOf(i) + by]; if (other && !e.repeat) moveIssue(p, i.number, other.number); } }) : h('span', { className: 'tool' }));
   return h('div', { className: 'stack' },
     h('div', null, projectName(p), p.url && p.repo ? h('a', { href: p.url, target: '_blank', rel: 'noreferrer' }, p.repo) : p.repo || h('span', { className: 'soft' }, 'Issues are in ', h('a', { href: shared(p), target: '_blank', rel: 'noreferrer' }, state.home)), h('div', { className: 'soft' }, ago(p.touched), ' ', badge(changes.status(p.id)))),
     p.description && h('div', { className: 'about' }, p.description),
@@ -765,10 +841,11 @@ function details(p) {
     n && !n.unsaved && h('label', { className: 'field' }, p.status === 'waiting' ? 'Waiting for' : 'Next step',
       h('select', { 'data-k': 'next', onchange: (e) => change(p, { next: Number(e.target.value) }, `change the next step for ${p.name}`) }, open(p).filter((i) => !i.unsaved).map((i) => h('option', { value: i.number, selected: i === n }, i.title)))),
     p.parts.map((part) => {
-      const mine = p.issues.filter((i) => i.kind === part.kind), todo = mine.filter((i) => !i.done).slice(0, LISTED), done = mine.filter((i) => i.done).sort((a, b) => b.number - a.number).slice(0, 3);
+      const mine = p.issues.filter((i) => i.kind === part.kind), todo = open(p).filter((i) => i.kind === part.kind), key = `${p.id} ${part.kind}`, shown = state.expanded[key] ? todo : todo.slice(0, LISTED), near = shown.filter((i) => !i.unsaved), done = mine.filter((i) => i.done).sort((a, b) => b.number - a.number).slice(0, 3);
       const more = part.open - todo.length;
       return h('section', { className: 'part' }, h('h3', null, h('span', null, KIND[part.kind][0]), h('span', null, total(part) ? `${part.closed} of ${total(part)} closed` : 'No issues yet')),
-        h('div', { className: 'bar', style: { background: bar(part) } }), h('div', null, todo.map(row), done.map(row)),
+        h('div', { className: 'bar', style: { background: bar(part) } }), h('div', null, shown.map((i) => row(i, near)), done.map((i) => row(i))),
+        todo.length > LISTED && h('div', null, h('button', { type: 'button', className: 'plain', 'data-k': 'expand ' + part.kind, onclick: () => { state.expanded[key] = !state.expanded[key]; render(); } }, state.expanded[key] ? 'Show fewer' : `Show ${todo.length - LISTED} more`)),
         more > 0 && h('a', { href: p.repo ? p.url + '/issues' : shared(p), target: '_blank', rel: 'noreferrer' }, `${more} more open on GitHub`));
     }),
     (p.repo ? p.url : !p.error) && h('form', { className: 'new', onsubmit: submit(() => { const title = state.draft.trim(); if (title) { state.draft = ''; create(p, title, state.part || state.draftKind || p.parts[0].kind); } }) },
@@ -927,7 +1004,7 @@ for (const type of ['pointerup', 'pointercancel']) $('map').addEventListener(typ
 // The Delete key works on the selected project or idea, but not while typing or with something else in the panel.
 addEventListener('keydown', (e) => {
   const p = current();
-  if (e.key !== 'Delete' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.target.closest?.('input, textarea, select')) return;
+  if (e.key !== 'Delete' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.target.closest?.('input, textarea, select, .issue')) return;
   if (!p || drag || asking() || state.part || state.group || state.adding || state.changing || state.choosing || state.settings) return;
   e.preventDefault(); askToRemove(p);
 });

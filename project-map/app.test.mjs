@@ -405,8 +405,42 @@ test('groups and projects stay where they are dragged', async () => {
   assert.doesNotMatch(gh.files[FILE], /position/);
   assert.equal(saved().settings.snap, false);
 });
+test('issues can be renamed and put in another order', async () => {
+  gh.repos['you/kite'] = [];
+  const { id } = (await api('POST', 'projects', { repo: 'you/kite', name: 'Kite', area: 'Toys', kinds: ['code', 'build'] })).project;
+  for (const title of ['One', 'Two', 'Three']) await api('POST', 'issues', { id, title, kind: 'build' });
+  await api('PATCH', 'issues', { id, number: 1, done: true });
+  const read = async () => (await api('GET', 'map')).projects.find((p) => p.id === id);
+
+  // Renaming leaves everything else alone, also on a closed issue.
+  for (const [number, title, done] of [[1, 'First', true], [2, 'Second', false]]) {
+    const { project, issue } = await api('PATCH', 'issues', { id, number, title: ` ${title} ` });
+    assert.deepEqual([issue.title, issue.done, issue.kind, part(project, 'build')], [title, done, 'build', [1, 2]]);
+    assert.deepEqual(gh.log.at(-1)[0] === 'PATCH' ? gh.log.at(-1)[2] : gh.log.findLast(([m]) => m === 'PATCH')[2], { title });
+  }
+  assert.deepEqual((await read()).issues.map((i) => i.title).sort(), ['First', 'Second', 'Three']);
+  assert.equal((await api('PATCH', 'issues', { id, number: 2, title: ' ' })).status, 400);
+  assert.equal((await api('PATCH', 'issues', { id, number: 2 })).status, 400);
+
+  assert.deepEqual((await read()).order, []);
+  assert.deepEqual((await api('PATCH', 'projects', { id, order: [3, 2] })).fields.order, [3, 2]);
+  assert.deepEqual([(await read()).order, entry(id).issueOrder], [[3, 2], [3, 2]]);
+  await api('PATCH', 'projects', { id, status: 'waiting' });
+  assert.deepEqual(entry(id).issueOrder, [3, 2]);
+  for (const order of [[1, 1], ['1'], [0], 'x', null]) assert.equal((await api('PATCH', 'projects', { id, order })).status, 400);
+  await api('DELETE', 'projects', { id });
+
+  // The order is about the issues in the map's repo, so it goes when a repo is attached.
+  const loose = (await api('POST', 'projects', { name: 'Kite 2', area: 'Toys', kinds: ['build'] })).project.id;
+  await api('PATCH', 'projects', { id: loose, order: [2, 1] });
+  await api('POST', 'projects/repo', { id: loose, repo: 'you/kite' });
+  assert.equal('issueOrder' in entry(loose), false);
+  await api('DELETE', 'projects', { id: loose });
+});
 test('a slow GitHub read still shows the change', () => {
   const live = { parts: [{ kind: 'code', open: 1, closed: 0 }], issues: [{ number: 1, title: 'a', kind: 'code', done: false }] };
   assert.deepEqual(withIssue(live, { number: 1, title: 'a' }, 'code', true).parts[0], { kind: 'code', open: 0, closed: 1 });
   assert.deepEqual(withIssue(live, { number: 2, title: 'b' }, 'code', false).parts[0], { kind: 'code', open: 2, closed: 0 });
+  const renamed = withIssue(live, { number: 1, title: 'c' }, 'code', false);
+  assert.deepEqual([renamed.issues[0].title, renamed.parts[0]], ['c', { kind: 'code', open: 1, closed: 0 }]);
 });

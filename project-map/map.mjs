@@ -2,7 +2,7 @@
 // me: { token, login, home }, where home is that repo.
 //   settings: { snap? }   groups: [{ name, position?, superGroup? }]
 //   superGroups: [{ name, color }], only those with a chosen color
-//   projects: [{ id, name, description?, group, position?, status, repo, parts, nextIssue }]
+//   projects: [{ id, name, description?, group, position?, status, repo, parts, nextIssue, issueOrder? }]
 //   lastId: the highest number of a removed project. Numbers aren't used again, because issues refer to them.
 //   An idea is in the same list, as { id, name, description?, group, position?, idea: true }.
 // A group's position is counted from the middle of the map, a project's from the middle of its group.
@@ -42,12 +42,14 @@ function toProject(p) {
     id: p.id, idea: p.idea === true, repo: p.idea !== true && typeof p.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(p.repo) ? p.repo : null, note: typeof p.description === 'string' ? p.description : null,
     name: String(p.name || 'No name'), area: groupOf(p), kinds: kinds.length ? kinds : ['code'],
     status: STATUSES.includes(p.status) ? p.status : 'moving', next: Number.isInteger(p.nextIssue) ? p.nextIssue : null,
+    order: Array.isArray(p.issueOrder) ? p.issueOrder.filter(Number.isInteger) : [], // open issues that aren't in it come last
   };
 }
 const groupOf = (p) => typeof p.group === 'string' && p.group.trim() || DEFAULT_GROUP;
 const FIELDS = { name: 'name', area: 'group', status: 'status', repo: 'repo', kinds: 'parts', next: 'nextIssue' };
 function put(p, fields) {
   for (const [from, to] of Object.entries(FIELDS)) if (fields[from] !== undefined) p[to] = fields[from];
+  if (fields.order?.length) p.issueOrder = fields.order; else if (fields.order) delete p.issueOrder;
   if (fields.idea) p.idea = true; else if (fields.idea === false) delete p.idea;
   if (fields.note === null) delete p.description; else if (fields.note !== undefined) p.description = fields.note;
   return p;
@@ -144,6 +146,7 @@ function describeChange(name, f) {
   if (f.area !== undefined) return `Move ${name} to the group ${f.area}`;
   if (f.status !== undefined) return `Set ${name} to ${f.status}`;
   if (f.next !== undefined) return `Choose the next issue for ${name}`;
+  if (f.order !== undefined) return `Change the order of the issues in ${name}`;
   if (f.kinds !== undefined) return `Set the categories of ${name} to ${f.kinds.join(', ')}`;
   return f.note !== undefined ? `Change the description of ${name}` : `Change ${name}`;
 }

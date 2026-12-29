@@ -85,6 +85,13 @@ main{flex:1 0 auto;display:flex;flex-wrap:wrap}
 .swatch.other:focus-within{outline:3px solid var(--mark);outline-offset:2px}
 .check{display:flex;align-items:center;gap:10px;min-height:44px}
 .check span{overflow-wrap:anywhere}
+.issue{position:relative;gap:4px}
+.issue>span:not(.tool){flex:1;min-width:0;margin:0 6px;padding:4px 0}
+.tool{flex:none;width:28px;min-height:44px;padding:0;display:grid;place-items:center;background:none;color:var(--soft)}
+button.tool:hover{color:var(--ink);background:var(--tint)}
+.handle{cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}
+.handle::before{content:'';width:10px;height:18px;background:radial-gradient(circle,currentColor 1.6px,transparent 2px) 0 0/5px 6px}
+.issue.lifted{z-index:1;border-radius:6px;background:#fff;box-shadow:0 4px 14px #0a1f1a40}.lifted .handle{cursor:grabbing}
 .hint{display:block}.check:has(.hint){align-items:flex-start;padding:6px 0}.check:has(.hint) input{margin-top:1px}
 .part{display:flex;flex-direction:column;gap:6px}
 .new{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}

@@ -167,18 +167,19 @@ export async function createIssue({ token, home }, project, title, kind) {
   return call(token, 'POST', `/repos/${repo}/issues`, { title, labels });
 }
 
+export const renameIssue = (token, repo, number, title) => call(token, 'PATCH', `/repos/${repo}/issues/${number}`, { title });
 export const setIssueDone = (token, repo, number, done) =>
   call(token, 'PATCH', `/repos/${repo}/issues/${number}`, done ? { state: 'closed', state_reason: 'completed' } : { state: 'open' });
 
 // GitHub can lag a moment behind a write, so make sure a fresh read includes it.
 export function withIssue(live, { number, title, html_url: url }, kind, done) {
   const seen = live.issues.find((i) => i.number === number);
-  if (seen?.done === done) return live;
+  if (seen?.done === done && seen.title === title) return live;
   const issue = { number, title, url, kind: seen?.kind || kind, done };
   const parts = live.parts.map((p) => p.kind !== issue.kind ? p : {
     ...p,
-    open: p.open + (done ? (seen ? -1 : 0) : 1),
-    closed: p.closed + (done ? 1 : (seen ? -1 : 0)),
+    open: p.open + (done ? 0 : 1) - (seen && !seen.done ? 1 : 0),
+    closed: p.closed + (done ? 1 : 0) - (seen?.done ? 1 : 0),
   });
   return { ...live, parts, issues: seen ? live.issues.map((i) => i === seen ? issue : i) : [...live.issues, issue] };
 }

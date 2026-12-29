@@ -2,7 +2,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { BASE, HOSTED, HOSTS, LISTEN, ORIGINS, PORT, SIGN_IN } from './config.mjs';
-import { KINDS, GitHubError, listRepos, readProjects, createIssue, setIssueDone, renameLabel, whoAmI, withIssue } from './github.mjs';
+import { KINDS, GitHubError, listRepos, readProjects, createIssue, renameIssue, setIssueDone, renameLabel, whoAmI, withIssue } from './github.mjs';
 import { addProject, changeProject, changeSettings, DEFAULT_GROUP, knownProjects, moveOnMap, placeAutomatically, readMap, removeProject, renameGroup, tryHome, putInSuperGroup, renameSuperGroup, moveSuperGroup, colorSuperGroup, isColor } from './map.mjs';
 import { dropSavedToken, finishSignIn, hasSavedToken, identify, signOut, startSignIn, useToken } from './auth.mjs';
 import { homeOf, saveHome } from './store.mjs';
@@ -103,12 +103,16 @@ const routes = {
     notHome(me, repo);
     const read = await live(me, { ...project, repo });
     need(read.url, read.error);
-    return { project: { ...read, ...await changeProject(me, project.id, { repo, next: null }) } }; // the next step was an issue in the map's repo
+    return { project: { ...read, ...await changeProject(me, project.id, { repo, next: null, order: [] }) } }; // those were about issues in the map's repo
   },
   'PATCH /api/projects': async (b, me) => {
     const project = await find(me, b.id), fields = {};
     if (STATUSES.includes(b.status)) fields.status = b.status;
     if (Number.isInteger(b.next)) fields.next = b.next;
+    if (b.order !== undefined) {
+      need(Array.isArray(b.order) && b.order.length <= 1000 && new Set(b.order).size === b.order.length && b.order.every((n) => Number.isInteger(n) && n > 0), 'That order is not valid.');
+      fields.order = b.order;
+    }
     if (b.name !== undefined) { fields.name = text(b.name, 80); need(fields.name, 'Give the project a name.'); }
     if (b.area !== undefined) { fields.area = groupText(b.area); need(fields.area, 'Give the group a name.'); }
     if (b.kinds !== undefined) {
@@ -124,7 +128,7 @@ const routes = {
     if (b.at) need(isPlace(b.at), 'Those positions are not valid.');
     const pins = (b.at || b.pins) && pinsFrom(b.pins);
     need(Object.keys(fields).length, 'There is nothing to change.');
-    need(!project.idea || fields.idea === false || !['status', 'next', 'kinds'].some((k) => k in fields), 'Turn the idea into a project first.');
+    need(!project.idea || fields.idea === false || !['status', 'next', 'order', 'kinds'].some((k) => k in fields), 'Turn the idea into a project first.');
     const saved = await changeProject(me, project.id, fields, b.at, pins);
     if (fields.name && !project.repo && !project.idea) await renameLabel(me, project, fields.name)?.catch(() => {}); // only for people reading GitHub, so it may fail
     // Other categories mean another count of the same issues, so read them again.
@@ -183,11 +187,13 @@ const routes = {
   'PATCH /api/issues': async (b, me) => {
     const project = await find(me, b.id);
     need(!project.idea, 'Turn the idea into a project first.');
-    need(Number.isInteger(b.number) && b.number > 0 && typeof b.done === 'boolean', 'That issue number is not valid.');
-    const issue = await setIssueDone(me.token, project.repo || me.home, b.number, b.done);
+    need(Number.isInteger(b.number) && b.number > 0 && (b.title !== undefined || typeof b.done === 'boolean'), 'That issue number is not valid.');
+    const title = text(b.title, 256), repo = project.repo || me.home;
+    need(b.title === undefined || title, 'Give the issue a title.');
+    const issue = title ? await renameIssue(me.token, repo, b.number, title) : await setIssueDone(me.token, repo, b.number, b.done);
     const names = (issue.labels || []).map((l) => (l.name || l).toLowerCase());
     const kind = project.kinds.slice(1).find((k) => names.includes(KINDS[k].label)) || project.kinds[0];
-    return after(me, project, issue, kind, b.done);
+    return after(me, project, issue, kind, issue.state === 'closed');
   },
 };
 
